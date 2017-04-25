@@ -9,6 +9,6 @@ mod posn;
 use posn::*;
 
 fn main() {
-    let c: Color = "W".parse().unwrap();
-    println!("{}", c);
+    let p: Piece = "n".parse().unwrap();
+    println!("{}", p);
 }
