@@ -1,7 +1,7 @@
 // Wooden Pieces
 // Copyright © 2017 Bart Massey
 
-//! Position (state) information and manipulation.
+//! Position (state) information.
 
 use std::fmt;
 use std::str::FromStr;
@@ -57,7 +57,10 @@ impl Piece {
 }
 
 fn uppercase(c: char) -> char {
-    (c as u8 - 'a' as u8 + 'A' as u8) as char
+    if c >= 'a' && c <= 'z' {
+        return ((c as isize) - ('a' as isize) + ('A' as isize)) as u8 as char
+    };
+    c
 }
 
 /// Produce a piece string
@@ -136,5 +139,107 @@ impl FromStr for Square {
             '.' => Ok(Empty),
             _ => Ok(Full(try!(s.parse())))
         }
+    }
+}
+
+/// Dimensions. We hold these constant.
+pub const NROWS: usize = 6;
+pub const NCOLS: usize = 5;
+
+/// Board.
+pub type Board = [[Square; NCOLS]; NROWS];
+
+/// Position.
+pub struct Posn {
+    board: Board,
+    /// Move (not ply) counting from 1.
+    move_num: u8,
+    /// Side on move.
+    on_move: Color
+}
+
+impl fmt::Display for Posn {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        try!(write!(f, "{} {}\n", self.move_num, self.on_move));
+        for rs in self.board.iter().rev() {
+            for s in rs.iter() {
+                try!(write!(f, "{}", s));
+            };
+            try!(write!(f, "\n"));
+        };
+        Ok(())
+    }
+}
+
+impl FromStr for Posn {
+    type Err = ParsePosnError;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let mut rows = s.split("\n");
+        let row0 = rows.next();
+        let mut info = match row0 {
+            Some(r) => r.split(" "),
+            None => return Err(ParsePosnError(
+                format!("bad info line for position:\n{}", s)))
+        };
+        let move_num = match info.next() {
+            Some(n) =>
+                match n.parse() {
+                    Ok(i) => i,
+                    _ => return Err(ParsePosnError(
+                           format!("bad move number {} for position", n)))
+                },
+            None => return Err(ParsePosnError(
+                   format!("missing move number for position")))
+        };
+        let on_move = match info.next() {
+            Some(om) => try!(om.parse()),
+            None => return Err(ParsePosnError(
+                format!("missing move player for position")))
+        };
+        let mut posn = Posn {
+            move_num: move_num,
+            on_move: on_move,
+            board: [[Empty; NCOLS]; NROWS]
+        };
+        // XXX Already removed info row.
+        let mut r = 0;
+        let mut c;
+        while r < NROWS {
+            let row = match rows.next() {
+                Some(s) => s,
+                None => break
+            };
+            c = 0;
+            for s in row.chars() {
+                posn.board[NROWS - r - 1][c] = try!(s.to_string().parse());
+                c += 1;
+            }
+            if c != NCOLS {
+                return Err(ParsePosnError(
+                   format!("bad row {} in position", row)));
+            };
+            r += 1;
+        };
+        // XXX There's a blank row at the end because split().
+        if r != NROWS || rows.next() != Some("") || rows.next() != None {
+            return Err(ParsePosnError(
+              format!("bad row count {} for position", r)));
+        };
+        Ok(posn)
+    }
+}
+
+/// Position operations.
+impl Posn {
+    pub fn initial() -> Posn {
+        let posn_str =
+          "1 W\n\
+           kqbnr\n\
+           ppppp\n\
+           .....\n\
+           .....\n\
+           PPPPP\n\
+           RNBQK\n";
+        posn_str.parse().unwrap()
     }
 }

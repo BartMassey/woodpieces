@@ -9,6 +9,6 @@ mod posn;
 use posn::*;
 
 fn main() {
-    let s: Square = ".".parse().unwrap();
-    println!("{}", s);
+    let p = Posn::initial();
+    print!("{}", p);
 }
