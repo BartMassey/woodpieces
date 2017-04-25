@@ -106,3 +106,35 @@ impl FromStr for Piece {
         Ok(piece)
     }
 }
+
+/// Squares.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Square {
+    Empty,
+    Full(Piece)
+}
+use self::Square::*;
+
+impl fmt::Display for Square {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match *self {
+            Empty => write!(f, "."),
+            Full(piece) => write!(f, "{}", piece)
+        }
+    }
+}
+
+impl FromStr for Square {
+    type Err = ParsePosnError;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let schars = s.as_bytes();
+        if schars.len() != 1 {
+            return Err(ParsePosnError(format!("piece not 1 char '{}'", s)));
+        };
+        let c = schars[0] as char;
+        match c {
+            '.' => Ok(Empty),
+            _ => Ok(Full(try!(s.parse())))
+        }
+    }
+}

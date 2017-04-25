@@ -9,6 +9,6 @@ mod posn;
 use posn::*;
 
 fn main() {
-    let p: Piece = "n".parse().unwrap();
-    println!("{}", p);
+    let s: Square = ".".parse().unwrap();
+    println!("{}", s);
 }
