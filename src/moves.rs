@@ -1,0 +1,214 @@
+// Wooden Pieces
+// Copyright © 2017 Bart Massey
+
+//! Move generation and execution.
+
+use std::fmt;
+use std::str::FromStr;
+use posn::*;
+
+/// Move parsing error.
+#[derive(Debug)]
+pub struct ParseMoveError(String);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Loc {
+    r: usize,
+    c: usize
+}
+
+impl fmt::Display for Loc {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        assert!(self.r < NROWS && self.c < NCOLS);
+        let col = (self.c + 'a' as usize) as u8 as char;
+        write!(f, "{}{}", col, self.r + 1)
+    }
+}
+
+impl FromStr for Loc {
+    type Err = ParseMoveError;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let schars = s.as_bytes();
+        if schars.len() != 2 {
+            return Err(ParseMoveError(
+              format!("location not 2 chars '{}'", s)))
+        };
+        let col = schars[0] as isize - 'a' as isize;
+        let row = schars[1] as isize - '1' as isize;
+        if col < 0 || col >= NCOLS as isize ||
+           row < 0 || row >= NROWS as isize {
+            return Err(ParseMoveError(
+              format!("invalid location '{}'", s)))
+        };
+        Ok(Loc {
+            r: row as usize,
+            c: col as usize
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Move {
+    start: Loc,
+    end: Loc
+}
+
+impl fmt::Display for Move {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{}-{}", self.start, self.end)
+    }
+}
+
+impl FromStr for Move {
+    type Err = ParseMoveError;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let mut locs = s.split("-");
+        let start = match locs.next() {
+            Some(l) => try!(l.parse()),
+            None => return Err(ParseMoveError(format!("move start missing")))
+        };
+        let end = match locs.next() {
+            Some(l) => try!(l.parse()),
+            None => return Err(ParseMoveError(format!("move end missing")))
+        };
+        if locs.count() != 0 {
+            return Err(ParseMoveError(format!("garbage at end of move")))
+        };
+        Ok(Move {
+            start: start,
+            end: end
+        })
+    }
+}
+
+impl Move {
+    pub fn new(r_start: usize, c_start: usize,
+               r_end: usize, c_end: usize) -> Move {
+        Move {
+            start: Loc { r: r_start, c: c_start },
+            end: Loc { r: r_end, c: c_end }
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Capture {
+    Yes,
+    No,
+    Only
+}
+
+impl Posn {
+    fn scan(&self, moves: &mut Vec<Move>,
+            r0: usize, c0: usize, dr: isize, dc: isize,
+            one_step: bool, capture_mode: Capture) {
+        assert!(self.board[r0][c0].color() == self.on_move);
+        let mut r = r0 as isize;
+        let mut c = c0 as isize;
+        loop {
+            r += dr;
+            c += dc;
+            if r < 0 || r >= NROWS as isize || c < 0 || c >= NCOLS as isize {
+                break
+            };
+            let t = self.board[r as usize][c as usize];
+            let make_move =
+                match t {
+                    Empty => capture_mode != Capture::Only,
+                    Full(p) =>
+                        p.color() == self.on_move.opponent() &&
+                        capture_mode != Capture::No
+                };
+            if make_move {
+                moves.push(Move::new(r0, c0, r as usize, c as usize))
+            };
+            if t != Empty || one_step {
+                break
+            };
+        };
+    }
+
+    fn symscan(&self, moves: &mut Vec<Move>,
+               r0: usize, c0: usize, dr: isize, dc: isize,
+               one_step: bool, capture_mode: Capture) {
+        let mut next_dr = dr;
+        let mut next_dc = dc;
+        for _ in 0..4 {
+            self.scan(moves, r0, c0,
+                      next_dr, next_dc,
+                      one_step, capture_mode);
+            let tmp = next_dr;
+            next_dr = next_dc;
+            next_dc = -tmp;
+        }
+    }
+
+    pub fn movegen(&self) -> Vec<Move> {
+        let mut moves = Vec::new();
+        for r in 0..NROWS {
+            for c in 0..NCOLS {
+                let s = self.board[r][c];
+                match s {
+                    Empty => continue,
+                    Full(piece) => if piece.color() == self.on_move {
+                        match piece {
+                            King(_) => {
+                                self.symscan(&mut moves,
+                                             r, c, 1, 0,
+                                             true, Capture::Yes);
+                                self.symscan(&mut moves,
+                                             r, c, 1, 1,
+                                             true, Capture::Yes);
+                            },
+                            Queen(_) => {
+                                self.symscan(&mut moves,
+                                             r, c, 1, 0,
+                                             false, Capture::Yes);
+                                self.symscan(&mut moves,
+                                             r, c, 1, 1,
+                                             false, Capture::Yes);
+                            },
+                            Rook(_) => {
+                                self.symscan(&mut moves,
+                                             r, c, 1, 0,
+                                             false, Capture::Yes);
+                            },
+                            Bishop(_) => {
+                                self.symscan(&mut moves,
+                                             r, c, 1, 1,
+                                             false, Capture::Yes);
+                                self.symscan(&mut moves,
+                                             r, c, 1, 0,
+                                             true, Capture::No);
+                            },
+                            Knight(_) => {
+                                self.symscan(&mut moves,
+                                             r, c, 2, -1,
+                                             true, Capture::Yes);
+                                self.symscan(&mut moves,
+                                             r, c, 2, 1,
+                                             true, Capture::Yes);
+                            },
+                            Pawn(_) => {
+                                let dirn = match self.on_move {
+                                    White => 1,
+                                    Black => -1
+                                };
+                                self.scan(&mut moves,
+                                          r, c, dirn, 0,
+                                          true, Capture::No);
+                                self.scan(&mut moves,
+                                          r, c, dirn, -1,
+                                          true, Capture::Only);
+                                self.scan(&mut moves,
+                                          r, c, dirn, 1,
+                                          true, Capture::Only);
+                            },
+                        }
+                    }
+                }
+            }
+        };
+        moves
+    }
+}
