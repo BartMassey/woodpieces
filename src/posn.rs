@@ -13,7 +13,7 @@ pub struct ParsePosnError(String);
 /// Sides / colors.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Color { White, Black }
-use self::Color::*;
+pub use self::Color::*;
 
 impl fmt::Display for Color {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
@@ -37,14 +37,23 @@ impl FromStr for Color {
     }
 }
 
+impl Color {
+    pub fn opponent(self) -> Color {
+        match self {
+            White => Black,
+            Black => White
+        }
+    }
+}
+
 /// Pieces.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Piece { King(Color), Queen(Color), Rook(Color),
                  Bishop(Color), Knight(Color), Pawn(Color) }
-use self::Piece::*;
+pub use self::Piece::*;
 
 impl Piece {
-    fn color(self) -> Color {
+    pub fn color(self) -> Color {
         match self {
             King(color) => color,
             Queen(color) => color,
@@ -116,7 +125,7 @@ pub enum Square {
     Empty,
     Full(Piece)
 }
-use self::Square::*;
+pub use self::Square::*;
 
 impl fmt::Display for Square {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
@@ -142,6 +151,15 @@ impl FromStr for Square {
     }
 }
 
+impl Square {
+    pub fn color(self) -> Color {
+        match self {
+            Empty => panic!("color of empty square"),
+            Full(p) => p.color()
+        }
+    }
+}
+
 /// Dimensions. We hold these constant.
 pub const NROWS: usize = 6;
 pub const NCOLS: usize = 5;
@@ -151,11 +169,11 @@ pub type Board = [[Square; NCOLS]; NROWS];
 
 /// Position.
 pub struct Posn {
-    board: Board,
+    pub board: Board,
     /// Move (not ply) counting from 1.
-    move_num: u8,
+    pub move_num: u8,
     /// Side on move.
-    on_move: Color
+    pub on_move: Color
 }
 
 impl fmt::Display for Posn {

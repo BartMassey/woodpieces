@@ -6,9 +6,15 @@
 //! tutorial value.
 
 mod posn;
+mod moves;
+
 use posn::*;
 
 fn main() {
-    let p = Posn::initial();
-    print!("{}", p);
+    let p0 = Posn::initial();
+    println!("{}", p0);
+    let moves = p0.movegen();
+    for m in moves {
+        println!("{}", m);
+    };
 }
