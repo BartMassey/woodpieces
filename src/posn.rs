@@ -163,6 +163,7 @@ impl Square {
 /// Dimensions. We hold these constant.
 pub const NROWS: usize = 6;
 pub const NCOLS: usize = 5;
+pub const GAME_LENGTH: usize = 40;
 
 /// Board.
 pub type Board = [[Square; NCOLS]; NROWS];
@@ -171,7 +172,7 @@ pub type Board = [[Square; NCOLS]; NROWS];
 pub struct Posn {
     pub board: Board,
     /// Move (not ply) counting from 1.
-    pub move_num: u8,
+    pub move_num: usize,
     /// Side on move.
     pub on_move: Color
 }

@@ -98,6 +98,17 @@ enum Capture {
     Only
 }
 
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PosnValue {
+    Win(Color),
+    Draw,
+    Playing
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Undo(Square, Square);
+
 impl Posn {
     fn scan(&self, moves: &mut Vec<Move>,
             r0: usize, c0: usize, dr: isize, dc: isize,
@@ -211,4 +222,58 @@ impl Posn {
         };
         moves
     }
+
+    pub fn make_move(&mut self, m: Move) -> (PosnValue, Undo) {
+        let Move{start: Loc{r: rs, c: cs}, end: Loc{r: re, c: ce}} = m;
+        match self.on_move {
+            White => {
+                self.on_move = Black;
+            },
+            Black => {
+                self.on_move = White;
+                self.move_num += 1;
+            }
+        };
+        let mut source = self.board[rs][cs];
+        let dest = self.board[re][ce];
+        let undo = Undo(source, dest);
+        if let Full(Pawn(source_color)) = source {
+            assert!(source_color.opponent() == self.on_move);
+            if (source_color == White && re == NROWS - 1) ||
+               (source_color == Black && re == 0) {
+                   source = Full(Queen(source_color));
+            };
+        };
+        let result =
+            if let Full(King(dest_color)) = dest {
+                assert!(dest_color == self.on_move);
+                PosnValue::Win(dest_color.opponent())
+            } else if self.on_move == White && self.move_num > GAME_LENGTH {
+                PosnValue::Draw
+            } else {
+                PosnValue::Playing
+            };
+        self.board[rs][cs] = Empty;
+        self.board[re][ce] = source;
+        return (result, undo);
+    }
+
+    pub fn unmake_move(&mut self, m: Move, putback: Undo) {
+        let Move{start: Loc{r: rs, c: cs}, end: Loc{r: re, c: ce}} = m;
+        let Undo(source, dest) = putback;
+        assert!(self.board[re][ce] == source);
+        self.board[rs][cs] = source;
+        self.board[re][ce] = dest;
+        match self.on_move {
+            White => {
+                self.on_move = Black;
+                self.move_num -= 1;
+                assert!(self.move_num > 0);
+            },
+            Black => {
+                self.on_move = White;
+            }
+        }
+    }
+
 }
