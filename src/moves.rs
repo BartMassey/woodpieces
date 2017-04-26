@@ -11,9 +11,12 @@ use posn::*;
 #[derive(Debug)]
 pub struct ParseMoveError(String);
 
+/// Location coordinates on the board.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Loc {
+    /// Row.
     r: usize,
+    /// Column.
     c: usize
 }
 
@@ -28,6 +31,7 @@ impl fmt::Display for Loc {
 impl FromStr for Loc {
     type Err = ParseMoveError;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
+        // Grab the row and column numbers.
         let schars = s.as_bytes();
         if schars.len() != 2 {
             return Err(ParseMoveError(
@@ -35,11 +39,13 @@ impl FromStr for Loc {
         };
         let col = schars[0] as isize - 'a' as isize;
         let row = schars[1] as isize - '1' as isize;
+        // Check that everything is valid.
         if col < 0 || col >= NCOLS as isize ||
            row < 0 || row >= NROWS as isize {
             return Err(ParseMoveError(
               format!("invalid location '{}'", s)))
         };
+        // Return the new location.
         Ok(Loc {
             r: row as usize,
             c: col as usize
@@ -49,7 +55,9 @@ impl FromStr for Loc {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Move {
+    /// Start location of move.
     start: Loc,
+    /// End location of move.
     end: Loc
 }
 
@@ -62,6 +70,7 @@ impl fmt::Display for Move {
 impl FromStr for Move {
     type Err = ParseMoveError;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
+        // Split the move string into two location strings.
         let mut locs = s.split("-");
         let start = match locs.next() {
             Some(l) => try!(l.parse()),
@@ -74,6 +83,7 @@ impl FromStr for Move {
         if locs.count() != 0 {
             return Err(ParseMoveError(format!("garbage at end of move")))
         };
+        // Return the resulting move.
         Ok(Move {
             start: start,
             end: end
@@ -82,6 +92,9 @@ impl FromStr for Move {
 }
 
 impl Move {
+
+    /// Convenience function: Make a new move directly
+    /// from starting and ending coordinates.
     pub fn new(r_start: usize, c_start: usize,
                r_end: usize, c_end: usize) -> Move {
         Move {
@@ -91,38 +104,60 @@ impl Move {
     }
 }
 
+/// Capture flag values for scanner.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Capture {
+    /// Capture is allowed but not required.
     Yes,
+    /// Capture is not allowed.
     No,
+    /// Non-capture is not allowed.
     Only
 }
 
 
+/// Value of current position.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PosnValue {
+    /// Given side has won.
     Win(Color),
+    /// Game is a definite draw.
     Draw,
+    /// Game is still in progress.
     Playing
 }
 
+/// Move undo information for `unmake_move()`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Undo(Square, Square);
 
 impl Posn {
+
+    /// Move the piece sitting at `r0`,`c0` along the vector
+    /// given by `dr`, `dc`, marking each possible move thus
+    /// obtained. Stop when walking off the board, after one
+    /// step if `one_step` is true, or after dealing with
+    /// possible captures depending on `capture_mode`.
+    /// Found moves are added to the `moves` list.
     fn scan(&self, moves: &mut Vec<Move>,
             r0: usize, c0: usize, dr: isize, dc: isize,
             one_step: bool, capture_mode: Capture) {
+        // Ensure moving one of the right color pieces.
         assert!(self.board[r0][c0].color() == self.on_move);
+        // Set up the destination location markers.
         let mut r = r0 as isize;
         let mut c = c0 as isize;
         loop {
+            // Move destination as specified.
             r += dr;
             c += dc;
+            // Stop if walked off the board.
             if r < 0 || r >= NROWS as isize || c < 0 || c >= NCOLS as isize {
                 break
             };
+            // Get the target square.
             let t = self.board[r as usize][c as usize];
+            // Check whether the move is legal.
             let make_move =
                 match t {
                     Empty => capture_mode != Capture::Only,
@@ -130,15 +165,21 @@ impl Posn {
                         p.color() == self.on_move.opponent() &&
                         capture_mode != Capture::No
                 };
+            // If the move is legal, save it. Otherwise stop.
             if make_move {
                 moves.push(Move::new(r0, c0, r as usize, c as usize))
+            } else {
+                break;
             };
-            if t != Empty || one_step {
+            // If we have made our one move, break.
+            if one_step {
                 break
             };
         };
     }
 
+    // Scan in the given direction, then rotate three times
+    // by 90 degrees and scan again. See `scan()`.
     fn symscan(&self, moves: &mut Vec<Move>,
                r0: usize, c0: usize, dr: isize, dc: isize,
                one_step: bool, capture_mode: Capture) {
@@ -148,14 +189,20 @@ impl Posn {
             self.scan(moves, r0, c0,
                       next_dr, next_dc,
                       one_step, capture_mode);
+            // This does the 90 degree turn.
             let tmp = next_dr;
             next_dr = next_dc;
             next_dc = -tmp;
         }
     }
 
+    /// Generate and return all the legal moves from the
+    /// given position. XXX This should be an iterator, but
+    /// that's really hard.
     pub fn movegen(&self) -> Vec<Move> {
         let mut moves = Vec::new();
+        // Scan the board for correct-colored pieces to move.
+        // When one is found, add its legal moves to the list.
         for r in 0..NROWS {
             for c in 0..NCOLS {
                 let s = self.board[r][c];
@@ -223,8 +270,11 @@ impl Posn {
         moves
     }
 
+    /// Apply the given move to the board.
     pub fn make_move(&mut self, m: Move) -> (PosnValue, Undo) {
+        // Destructure the move.
         let Move{start: Loc{r: rs, c: cs}, end: Loc{r: re, c: ce}} = m;
+        // Flip the color and update the move number.
         match self.on_move {
             White => {
                 self.on_move = Black;
@@ -234,9 +284,11 @@ impl Posn {
                 self.move_num += 1;
             }
         };
+        // Save information for update and result.
         let mut source = self.board[rs][cs];
         let dest = self.board[re][ce];
         let undo = Undo(source, dest);
+        // Handle pawn promotion.
         if let Full(Pawn(source_color)) = source {
             assert!(source_color.opponent() == self.on_move);
             if (source_color == White && re == NROWS - 1) ||
@@ -244,6 +296,8 @@ impl Posn {
                    source = Full(Queen(source_color));
             };
         };
+        // Handle win by king capture and draw by number of
+        // moves.
         let result =
             if let Full(King(dest_color)) = dest {
                 assert!(dest_color == self.on_move);
@@ -253,17 +307,25 @@ impl Posn {
             } else {
                 PosnValue::Playing
             };
+        // Update the board and return the necessary
+        // information.
         self.board[rs][cs] = Empty;
         self.board[re][ce] = source;
         return (result, undo);
     }
 
+    // Undo the given move using its coordinates and
+    // supplied undo information.
     pub fn unmake_move(&mut self, m: Move, putback: Undo) {
+        // Destructure the move and undo information.
         let Move{start: Loc{r: rs, c: cs}, end: Loc{r: re, c: ce}} = m;
         let Undo(source, dest) = putback;
         assert!(self.board[re][ce] == source);
+        // Put the source and destination squares back.
         self.board[rs][cs] = source;
         self.board[re][ce] = dest;
+        // Flip the side back and undo the move number
+        // update.
         match self.on_move {
             White => {
                 self.on_move = Black;

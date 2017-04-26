@@ -38,6 +38,8 @@ impl FromStr for Color {
 }
 
 impl Color {
+
+    /// Return the "opposite" of the given color.
     pub fn opponent(self) -> Color {
         match self {
             White => Black,
@@ -53,6 +55,8 @@ pub enum Piece { King(Color), Queen(Color), Rook(Color),
 pub use self::Piece::*;
 
 impl Piece {
+
+    /// Return the color of the given piece.
     pub fn color(self) -> Color {
         match self {
             King(color) => color,
@@ -65,6 +69,8 @@ impl Piece {
     }
 }
 
+/// Return the uppercase version of a lowercase ASCII character,
+/// leaving other characters alone. XXX Rust hates ASCII.
 fn uppercase(c: char) -> char {
     if c >= 'a' && c <= 'z' {
         return ((c as isize) - ('a' as isize) + ('A' as isize)) as u8 as char
@@ -94,11 +100,13 @@ impl fmt::Display for Piece {
 impl FromStr for Piece {
     type Err = ParsePosnError;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
+        // Get the piece character.
         let schars = s.as_bytes();
         if schars.len() != 1 {
             return Err(ParsePosnError(format!("piece not 1 char '{}'", s)));
         };
         let c = schars[0] as char;
+        // Lowercase is Black, uppercase is White.
         let color = if c >= 'a' && c <= 'z' {
             Black
         } else if c >= 'A' && c <= 'Z' {
@@ -106,6 +114,7 @@ impl FromStr for Piece {
         } else {
             return Err(ParsePosnError(format!("not a piece '{}'", s)));
         };
+        // Get and return the piece.
         let piece = match uppercase(c) {
             'K' => King(color),
             'Q' => Queen(color),
@@ -152,6 +161,9 @@ impl FromStr for Square {
 }
 
 impl Square {
+
+    // If the square has a colored piece in it, return its
+    // color.
     pub fn color(self) -> Color {
         match self {
             Empty => panic!("color of empty square"),
@@ -163,6 +175,8 @@ impl Square {
 /// Dimensions. We hold these constant.
 pub const NROWS: usize = 6;
 pub const NCOLS: usize = 5;
+
+/// Number of moves in a complete game.
 pub const GAME_LENGTH: usize = 40;
 
 /// Board.
@@ -193,6 +207,7 @@ impl fmt::Display for Posn {
 impl FromStr for Posn {
     type Err = ParsePosnError;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
+        // Break up the position and deal with the info row.
         let mut rows = s.split("\n");
         let row0 = rows.next();
         let mut info = match row0 {
@@ -200,6 +215,7 @@ impl FromStr for Posn {
             None => return Err(ParsePosnError(
                 format!("bad info line for position:\n{}", s)))
         };
+        // Get the move number.
         let move_num = match info.next() {
             Some(n) =>
                 match n.parse() {
@@ -210,17 +226,20 @@ impl FromStr for Posn {
             None => return Err(ParsePosnError(
                    format!("missing move number for position")))
         };
+        // Get the side on move.
         let on_move = match info.next() {
             Some(om) => try!(om.parse()),
             None => return Err(ParsePosnError(
                 format!("missing move player for position")))
         };
+        // Set up the result position with a blank board.
         let mut posn = Posn {
             move_num: move_num,
             on_move: on_move,
             board: [[Empty; NCOLS]; NROWS]
         };
-        // XXX Already removed info row.
+        // Process the board rows.  XXX Already removed the
+        // info row, so this starts at the right place.
         let mut r = 0;
         let mut c;
         while r < NROWS {
@@ -239,17 +258,21 @@ impl FromStr for Posn {
             };
             r += 1;
         };
-        // XXX There's a blank row at the end because split().
+        // Check the row count.  XXX There's a blank row at
+        // the end because `split()`.
         if r != NROWS || rows.next() != Some("") || rows.next() != None {
             return Err(ParsePosnError(
               format!("bad row count {} for position", r)));
         };
+        // Return the completed position.
         Ok(posn)
     }
 }
 
 /// Position operations.
 impl Posn {
+
+    // Return the initial position for an official game.
     pub fn initial() -> Posn {
         let posn_str =
           "1 W\n\
