@@ -117,19 +117,25 @@ enum Capture {
 
 
 /// Value of current position.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum PosnValue {
     /// Given side has won.
     Win(Color),
     /// Game is a definite draw.
     Draw,
-    /// Game is still in progress.
-    Playing
+    /// Game is still in progress, with given estimated
+    /// value.
+    Playing(f32)
 }
+pub use self::PosnValue::*;
+
+/// XXX Rust doesn't like to decide `f32` equality because NaN.
+/// We won't have any NaNs.
+impl Eq for PosnValue {}
 
 /// Move undo information for `unmake_move()`.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct Undo(Square, Square);
+pub struct Undo(Square, Square, PosnValue);
 
 impl Posn {
 
@@ -285,9 +291,10 @@ impl Posn {
             }
         };
         // Save information for update and result.
-        let mut source = self.board[rs][cs];
+        let old_source = self.board[rs][cs];
         let dest = self.board[re][ce];
-        let undo = Undo(source, dest);
+        let undo = Undo(old_source, dest, self.posn_value);
+        let mut source = old_source;
         // Handle pawn promotion.
         if let Full(Pawn(source_color)) = source {
             assert!(source_color.opponent() == self.on_move);
@@ -296,8 +303,8 @@ impl Posn {
                    source = Full(Queen(source_color));
             };
         };
-        // Handle win by king capture and draw by number of
-        // moves.
+        // Handle win by king capture, draw by number of
+        // moves, and update of the position value.
         let result =
             if let Full(King(dest_color)) = dest {
                 assert!(dest_color == self.on_move);
@@ -305,7 +312,10 @@ impl Posn {
             } else if self.on_move == White && self.move_num > GAME_LENGTH {
                 PosnValue::Draw
             } else {
-                PosnValue::Playing
+                let apv =
+                  self.posn_value.adjust(source, old_source, dest);
+                self.posn_value = apv.negate();
+                apv
             };
         // Update the board and return the necessary
         // information.
@@ -319,11 +329,12 @@ impl Posn {
     pub fn unmake_move(&mut self, m: Move, putback: Undo) {
         // Destructure the move and undo information.
         let Move{start: Loc{r: rs, c: cs}, end: Loc{r: re, c: ce}} = m;
-        let Undo(source, dest) = putback;
+        let Undo(source, dest, posn_value) = putback;
         assert!(self.board[re][ce] == source);
-        // Put the source and destination squares back.
+        // Put the source and destination squares and value back.
         self.board[rs][cs] = source;
         self.board[re][ce] = dest;
+        self.posn_value = posn_value;
         // Flip the side back and undo the move number
         // update.
         match self.on_move {

@@ -9,6 +9,7 @@ mod posn;
 mod moves;
 mod player;
 mod randomplayer;
+mod eval;
 
 use posn::*;
 use moves::*;
@@ -47,7 +48,7 @@ fn random_game(display: bool, players: &mut [&mut Player;2]) -> PosnValue {
         // Make the move and return the win or draw if
         // the game is over.
         match posn.make_move(chosen_move) {
-            (PosnValue::Playing, _) => (),
+            (PosnValue::Playing(_), _) => (),
             (move_result, _) => {
                 result = move_result;
                 break;
@@ -66,10 +67,9 @@ fn main() {
     let mut black = RandomPlayer::new();
     let mut players: [&mut Player;2] = [&mut white, &mut black];
     let result = random_game(true, &mut players);
-    println!();
     match result {
         PosnValue::Win(color) => println!("{} wins", color),
         PosnValue::Draw => println!("draw"),
-        PosnValue::Playing => panic!("game stopped early")
+        PosnValue::Playing(_) => panic!("game stopped early")
     }
 }

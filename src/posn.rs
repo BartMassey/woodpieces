@@ -6,6 +6,8 @@
 use std::fmt;
 use std::str::FromStr;
 
+use moves::*;
+
 /// Position parsing error.
 #[derive(Debug)]
 pub struct ParsePosnError(String);
@@ -190,7 +192,9 @@ pub struct Posn {
     /// Move (not ply) counting from 1.
     pub move_num: usize,
     /// Side on move.
-    pub on_move: Color
+    pub on_move: Color,
+    /// Value of position for side on move.
+    pub posn_value: PosnValue
 }
 
 impl fmt::Display for Posn {
@@ -238,7 +242,8 @@ impl FromStr for Posn {
         let mut posn = Posn {
             move_num: move_num,
             on_move: on_move,
-            board: [[Empty; NCOLS]; NROWS]
+            board: [[Empty; NCOLS]; NROWS],
+            posn_value: Draw
         };
         // Process the board rows.  XXX Already removed the
         // info row, so this starts at the right place.
@@ -266,6 +271,7 @@ impl FromStr for Posn {
             return Err(ParsePosnError(
               format!("bad row count {} for position", r)));
         };
+        posn.posn_value = posn.value();
         // Return the completed position.
         Ok(posn)
     }
