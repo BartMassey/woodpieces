@@ -10,7 +10,9 @@ use std::str::FromStr;
 #[derive(Debug)]
 pub struct ParsePosnError(String);
 
-/// Sides / colors.
+/// Sides / colors. It is important that `White` is first,
+/// since White moves first and this is exploited for array
+/// indexing.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Color { White, Black }
 pub use self::Color::*;
