@@ -4,7 +4,25 @@
 //! Position evaluation, both full and incremental.
 
 use posn::*;
-use moves::*;
+
+/// Value of current position.
+#[derive(Clone, Copy, PartialEq)]
+pub enum PosnValue {
+    /// Given side has won.
+    Win,
+    /// Given side has lost.
+    Loss,
+    /// Game is a definite draw.
+    Draw,
+    /// Game is still in progress, with given estimated
+    /// value.
+    Playing(f32)
+}
+pub use self::PosnValue::*;
+
+/// XXX Rust doesn't like to decide `f32` equality because NaN.
+/// We won't have any NaNs.
+impl Eq for PosnValue {}
 
 impl Piece {
     /// Generic material value of a piece. Should not
@@ -50,7 +68,11 @@ impl Posn {
         assert!(found_kings[0] || found_kings[1]);
         for kc in [White, Black].iter() {
             if !found_kings[*kc as usize] {
-                return Win(kc.opponent())
+                if self.on_move == *kc {
+                    return Loss
+                } else {
+                    return Win
+                }
             }
         }
         if self.move_num > GAME_LENGTH {
@@ -96,7 +118,9 @@ impl PosnValue {
     pub fn negate(self) -> Self {
         match self {
             Playing(s) => Playing(-s),
-            pv => pv
+            Win => Loss,
+            Loss => Win,
+            Draw => Draw
         }
     }
 }

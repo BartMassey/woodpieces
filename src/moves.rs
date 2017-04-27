@@ -6,6 +6,7 @@
 use std::fmt;
 use std::str::FromStr;
 use posn::*;
+use eval::*;
 
 /// Move parsing error.
 #[derive(Debug)]
@@ -114,24 +115,6 @@ enum Capture {
     /// Non-capture is not allowed.
     Only
 }
-
-
-/// Value of current position.
-#[derive(Clone, Copy, PartialEq)]
-pub enum PosnValue {
-    /// Given side has won.
-    Win(Color),
-    /// Game is a definite draw.
-    Draw,
-    /// Game is still in progress, with given estimated
-    /// value.
-    Playing(f32)
-}
-pub use self::PosnValue::*;
-
-/// XXX Rust doesn't like to decide `f32` equality because NaN.
-/// We won't have any NaNs.
-impl Eq for PosnValue {}
 
 /// Move undo information for `unmake_move()`.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -308,9 +291,9 @@ impl Posn {
         let result =
             if let Full(King(dest_color)) = dest {
                 assert!(dest_color == self.on_move);
-                PosnValue::Win(dest_color.opponent())
+                Win
             } else if self.on_move == White && self.move_num > GAME_LENGTH {
-                PosnValue::Draw
+                Draw
             } else {
                 let apv =
                   self.posn_value.adjust(source, old_source, dest);

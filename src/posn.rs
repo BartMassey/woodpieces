@@ -6,7 +6,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use moves::*;
+use eval::*;
 
 /// Position parsing error.
 #[derive(Debug)]

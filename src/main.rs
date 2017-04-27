@@ -12,14 +12,15 @@ mod randomplayer;
 mod eval;
 
 use posn::*;
-use moves::*;
 use player::*;
+use eval::*;
 use randomplayer::*;
 
 /// Have the program play "against itself" via random moves,
 /// displaying the progress of the game. Return the game
 /// result.
-fn random_game(display: bool, players: &mut [&mut Player;2]) -> PosnValue {
+fn random_game(display: bool, players: &mut [&mut Player;2])
+  -> Option<Color> {
     let mut posn = Posn::initial();
     // XXX Apparently since result is provably only assigned
     // once, the compiler does not need it to be
@@ -36,7 +37,7 @@ fn random_game(display: bool, players: &mut [&mut Player;2]) -> PosnValue {
         let selection = player.select_move(&mut posn);
         let chosen_move = match selection {
             None => {
-                result = PosnValue::Win(posn.on_move.opponent());
+                result = Loss;
                 break;
             },
             Some(choice) => choice
@@ -48,7 +49,7 @@ fn random_game(display: bool, players: &mut [&mut Player;2]) -> PosnValue {
         // Make the move and return the win or draw if
         // the game is over.
         match posn.make_move(chosen_move) {
-            (PosnValue::Playing(_), _) => (),
+            (Playing(_), _) => (),
             (move_result, _) => {
                 result = move_result;
                 break;
@@ -58,7 +59,12 @@ fn random_game(display: bool, players: &mut [&mut Player;2]) -> PosnValue {
     if display {
         println!("{}", posn)
     };
-    result
+    match result {
+        Win => Some(posn.on_move.opponent()),
+        Loss => Some(posn.on_move),
+        Draw => None,
+        Playing(_) => panic!("game stopped early")
+    }
 }
 
 /// Run a self game and display the game result.
@@ -68,8 +74,7 @@ fn main() {
     let mut players: [&mut Player;2] = [&mut white, &mut black];
     let result = random_game(true, &mut players);
     match result {
-        PosnValue::Win(color) => println!("{} wins", color),
-        PosnValue::Draw => println!("draw"),
-        PosnValue::Playing(_) => panic!("game stopped early")
+        Some(color) => println!("{} wins", color),
+        None => println!("draw")
     }
 }
