@@ -157,11 +157,9 @@ impl Posn {
             // If the move is legal, save it. Otherwise stop.
             if make_move {
                 moves.push(Move::new(r0, c0, r as usize, c as usize))
-            } else {
-                break;
-            };
-            // If we have made our one move, break.
-            if one_step {
+            }
+            // If we have made our one move or run into something, break.
+            if one_step || t != Empty {
                 break
             };
         };
