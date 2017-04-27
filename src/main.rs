@@ -16,12 +16,17 @@ use player::*;
 use eval::*;
 use randomplayer::*;
 
+extern crate getopts;
+use getopts::Options;
+use std::env;
+use std::process::exit;
+use std::io::{stdin, stderr, Write};
+
 /// Have the program play "against itself" via random moves,
 /// displaying the progress of the game. Return the game
 /// result.
-fn random_game(display: bool, players: &mut [&mut Player;2])
+fn random_game(posn: &mut Posn, players: &mut [&mut Player;2], display: bool)
   -> Option<Color> {
-    let mut posn = Posn::initial();
     // XXX Apparently since result is provably only assigned
     // once, the compiler does not need it to be
     // mutable. Which is weird.
@@ -34,7 +39,7 @@ fn random_game(display: bool, players: &mut [&mut Player;2])
         };
         // Obtain and display the chosen move.
         let ref mut player = players[posn.on_move as usize];
-        let selection = player.select_move(&mut posn);
+        let selection = player.select_move(posn);
         let chosen_move = match selection {
             None => {
                 result = Loss;
@@ -68,13 +73,45 @@ fn random_game(display: bool, players: &mut [&mut Player;2])
 }
 
 /// Run a self game and display the game result.
-fn main() {
+fn run_self_game(posn: &mut Posn) {
     let mut white = RandomPlayer::new();
     let mut black = RandomPlayer::new();
     let mut players: [&mut Player;2] = [&mut white, &mut black];
-    let result = random_game(true, &mut players);
+    let result = random_game(posn, &mut players, true);
     match result {
         Some(color) => println!("{} wins", color),
         None => println!("draw")
     }
+}
+
+fn usage(opts: Options) -> ! {
+    let brief = format!("woodpieces: usage: woodpieces [flags]");
+    write!(stderr(), "{}", opts.usage(&brief)).expect("could not write usage");
+    exit(1);
+}
+
+/// Process command-line arguments and proceed as instructed.
+fn main() {
+    // Parse arguments.
+    let args: Vec<String> = env::args().collect();
+    let mut opts = Options::new();
+    opts.optflag("p", "posn", "read initial position from stdin");
+    let matches = match opts.parse(&args[1..]) {
+        Ok(m) => m,
+        Err(f) => {
+            writeln!(stderr(), "{}\n", f).expect("cannot show usage");
+            usage(opts);
+        }
+    };
+
+    // Get initial position.
+    let mut posn = if matches.opt_present("p") {
+        let mut f = stdin();
+        Posn::read(&mut f).expect("could not read position")
+    } else {
+        Posn::initial()
+    };
+
+    // Play a demo game.
+    run_self_game(&mut posn);
 }

@@ -4,7 +4,8 @@
 //! Position (state) information.
 
 use std::fmt;
-use std::str::FromStr;
+use std::str::{FromStr, from_utf8};
+use std::io::Read;
 
 use eval::*;
 
@@ -277,10 +278,9 @@ impl FromStr for Posn {
     }
 }
 
-/// Position operations.
 impl Posn {
 
-    // Return the initial position for an official game.
+    /// Return the initial position for an official game.
     pub fn initial() -> Posn {
         let posn_str =
           "1 W\n\
@@ -291,5 +291,22 @@ impl Posn {
            PPPPP\n\
            RNBQK\n";
         posn_str.parse().unwrap()
+    }
+
+    /// Return a position read from the specified file, or
+    /// an error.
+    pub fn read(f: &mut Read) -> Result<Posn, ParsePosnError> {
+        let mut contents: Vec<u8> = Vec::new();
+        match f.read_to_end(&mut contents) {
+            Ok(_) => (),
+            Err(f) => return Err(ParsePosnError(
+                        format!("could not read file: {}", f)))
+        };
+        let posn_str = match from_utf8(&contents) {
+            Ok(s) => s,
+            Err(f) => return Err(ParsePosnError(
+                        format!("file was not valid utf-8: {}", f)))
+        };
+        posn_str.parse()
     }
 }
