@@ -36,8 +36,8 @@ impl Player for RandomPlayer {
         if nmoves == 0 {
             return None
         };
-        // Select and display a random move. XXX Gosh this
-        // is ugly.
+        // Select a random move. XXX Gosh Rust's RNG
+        // interface is ugly.
         let between = Range::new(0, nmoves);
         let move_number = between.ind_sample(&mut self.rng);
         let chosen_move = moves[move_number];

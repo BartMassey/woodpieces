@@ -22,10 +22,21 @@ use std::env;
 use std::process::exit;
 use std::io::{stdin, stderr, Write};
 
+/// If true, display game progress.
+pub static mut DISPLAY_GAME: bool = true;
+
+/// Provide suppressable display to stdout.
+macro_rules! display {
+    ($($a:expr),*) => (if unsafe {DISPLAY_GAME} {print!($($a),*);})
+}
+macro_rules! displayln {
+    ($($a:expr),*) => (if unsafe {DISPLAY_GAME} {println!($($a),*);})
+}
+
 /// Have the program play "against itself" via random moves,
 /// displaying the progress of the game. Return the game
 /// result.
-fn random_game(posn: &mut Posn, players: &mut [&mut Player;2], display: bool)
+fn random_game(posn: &mut Posn, players: &mut [&mut Player;2])
   -> Option<Color> {
     // XXX Apparently since result is provably only assigned
     // once, the compiler does not need it to be
@@ -34,9 +45,7 @@ fn random_game(posn: &mut Posn, players: &mut [&mut Player;2], display: bool)
     // Make and display moves until the game is over.
     loop {
         // Display the current position.
-        if display {
-            print!("{}", posn);
-        };
+        display!("{}", posn);
         // Obtain and display the chosen move.
         let ref mut player = players[posn.on_move as usize];
         let selection = player.select_move(posn);
@@ -47,10 +56,8 @@ fn random_game(posn: &mut Posn, players: &mut [&mut Player;2], display: bool)
             },
             Some(choice) => choice
         };
-        if display {
-            println!("{}", chosen_move);
-            println!();
-        }
+        displayln!("{}", chosen_move);
+        displayln!();
         // Make the move and return the win or draw if
         // the game is over.
         match posn.make_move(chosen_move) {
@@ -61,9 +68,7 @@ fn random_game(posn: &mut Posn, players: &mut [&mut Player;2], display: bool)
             }
         };
     };
-    if display {
-        println!("{}", posn)
-    };
+    displayln!("{}", posn);
     match result {
         Win => Some(posn.on_move.opponent()),
         Loss => Some(posn.on_move),
@@ -77,7 +82,7 @@ fn run_self_game(posn: &mut Posn) {
     let mut white = RandomPlayer::new();
     let mut black = RandomPlayer::new();
     let mut players: [&mut Player;2] = [&mut white, &mut black];
-    let result = random_game(posn, &mut players, true);
+    let result = random_game(posn, &mut players);
     match result {
         Some(color) => println!("{} wins", color),
         None => println!("draw")
@@ -96,12 +101,18 @@ fn main() {
     let args: Vec<String> = env::args().collect();
     let mut opts = Options::new();
     opts.optflag("p", "posn", "read initial position from stdin");
+    opts.optflag("q", "quiet", "do not display game progress");
     let matches = match opts.parse(&args[1..]) {
         Ok(m) => m,
         Err(f) => {
             writeln!(stderr(), "{}\n", f).expect("cannot show usage");
             usage(opts);
         }
+    };
+
+    // Shut the program up when called for.
+    if matches.opt_present("q") {
+        unsafe {DISPLAY_GAME = false};
     };
 
     // Get initial position.
