@@ -14,7 +14,7 @@ use std::cmp::Ordering;
 pub struct ParseMoveError(String);
 
 /// Location coordinates on the board.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Loc {
     /// Row.
     r: usize,
@@ -62,6 +62,13 @@ impl Ord for Loc {
         let Loc{r: rs, c: cs} = *self;
         let Loc{r: ro, c: co} = *other;
         (cs, rs).cmp(&(co, ro))
+    }
+}
+
+
+impl PartialOrd for Loc {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
     }
 }
 

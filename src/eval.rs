@@ -10,7 +10,7 @@ use std::cmp::Ordering;
 use std::cmp::Ordering::*;
 
 /// Value of current position.
-#[derive(Clone, Copy, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum PosnValue {
     /// Given side has won.
     Win,
@@ -41,12 +41,12 @@ impl Ord for PosnValue {
             Win =>
                 match *other {
                     Win => Equal,
-                    _ => Less
+                    _ => Greater
                 },
             Loss =>
                 match *other {
                     Loss => Equal,
-                    _ => Greater
+                    _ => Less
                 },
             Draw =>
                 match *other {
@@ -85,6 +85,22 @@ impl Ord for PosnValue {
                 }
         }
     }
+}
+
+impl PartialOrd for PosnValue {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+#[test]
+fn posnvalue_ord_tests() {
+    assert!(Win > Draw);
+    assert!(Draw < Win);
+    assert!(Win >= Draw);
+    assert!(Draw <= Win);
+    assert!(Draw == Draw);
+    assert!(Win == Win);
 }
 
 /// XXX Rust doesn't like to decide `f32` equality because NaN.
