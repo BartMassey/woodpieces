@@ -322,7 +322,6 @@ impl Posn {
         // Destructure the move and undo information.
         let Move{start: Loc{r: rs, c: cs}, end: Loc{r: re, c: ce}} = m;
         let Undo(source, dest, posn_value) = putback;
-        assert!(self.board[re][ce] == source);
         // Put the source and destination squares and value back.
         self.board[rs][cs] = source;
         self.board[re][ce] = dest;

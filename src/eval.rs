@@ -46,7 +46,7 @@ impl Ord for PosnValue {
             Loss =>
                 match *other {
                     Loss => Equal,
-                    _ => Less
+                    _ => Greater
                 },
             Draw =>
                 match *other {
@@ -154,11 +154,10 @@ impl PosnValue {
 
     /// This hard-to-name and hard-to-describe routine
     /// returns the position value as adjusted by a move.
-    pub fn adjust(self, finally: Square, undo_source: Square,
-                  undo_dest: Square) -> Self {
+    pub fn adjust(self, new_source: Square, old_source: Square,
+                  dest: Square) -> Self {
 
-        fn delta_value(finally: Square, undo_source: Square,
-                       undo_dest:Square) -> f32 {
+        let delta_value = || {
 
             fn square_value(s: Square) -> f32 {
                 match s {
@@ -168,15 +167,18 @@ impl PosnValue {
                 }
             }
 
-            let usv = square_value(undo_source);
-            let udv = square_value(undo_dest);
-            let fv = square_value(finally);
-            fv - usv + udv
+            let osv = square_value(old_source);
+            if let Full(King(_)) = dest {
+                panic!("adjust in winning position")
+            };
+            let dv = square_value(dest);
+            let nsv = square_value(new_source);
+            nsv - osv + dv
         };
 
         match self {
             Playing(s) =>
-              Playing(s + delta_value(finally, undo_source, undo_dest)),
+              Playing(s + delta_value()),
             _ => panic!("cannot adjust final position")
         }
     }
