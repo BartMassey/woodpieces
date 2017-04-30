@@ -8,15 +8,17 @@
 mod posn;
 mod moves;
 mod player;
+mod eval;
 mod randomplayer;
 mod heuristicplayer;
-mod eval;
+mod negamaxplayer;
 
 use posn::*;
 use player::*;
 use eval::*;
 use randomplayer::*;
 use heuristicplayer::*;
+use negamaxplayer::*;
 
 extern crate getopts;
 use getopts::{Options, Matches};
@@ -90,6 +92,7 @@ fn select_player(opts: &Options, args: &Matches,
     match &name[..] {
         "random" => { Box::new(RandomPlayer::new()) },
         "heuristic" => { Box::new(HeuristicPlayer::new()) },
+        "negamax" => { Box::new(NegamaxPlayer::new(4)) },
         _ => usage(opts)
     }
 }

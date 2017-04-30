@@ -13,7 +13,7 @@ pub struct HeuristicPlayer {}
 
 impl HeuristicPlayer {
     
-    /// Create a new random player.
+    /// Create a new heuristic player.
     pub fn new() -> Self {
         HeuristicPlayer {}
     }
