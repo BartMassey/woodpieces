@@ -1,7 +1,7 @@
 // Wooden Pieces
 // Copyright © 2017 Bart Massey
 
-//! Player interface.
+//! Random player.
 
 use posn::*;
 use moves::*;

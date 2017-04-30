@@ -6,9 +6,11 @@
 use posn::*;
 
 use std::fmt;
+use std::cmp::Ordering;
+use std::cmp::Ordering::*;
 
 /// Value of current position.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
 pub enum PosnValue {
     /// Given side has won.
     Win,
@@ -29,6 +31,58 @@ impl fmt::Display for PosnValue {
             Loss => write!(f, "-"),
             Draw => write!(f, "="),
             Playing(val) => write!(f, "{:+.2}", val)
+        }
+    }
+}
+
+impl Ord for PosnValue {
+    fn cmp(&self, other: &Self) -> Ordering {
+        match *self {
+            Win =>
+                match *other {
+                    Win => Equal,
+                    _ => Less
+                },
+            Loss =>
+                match *other {
+                    Loss => Equal,
+                    _ => Less
+                },
+            Draw =>
+                match *other {
+                    Win => Less,
+                    Loss => Greater,
+                    Draw => Equal,
+                    Playing(ov) =>
+                        if ov == 0.0 {
+                            Equal
+                        } else if ov < 0.0 {
+                            Greater
+                        } else {
+                            Less
+                        },
+                },
+            Playing(sv) =>
+                match *other {
+                    Win => Less,
+                    Loss => Greater,
+                    Draw =>
+                        if sv == 0.0 {
+                            Equal
+                        } else if sv < 0.0 {
+                            Less
+                        } else {
+                            Greater
+                        },
+                    Playing(ov) =>
+                        if sv == ov {
+                            Equal
+                        } else if sv < ov {
+                            Less
+                        } else {
+                            Greater
+                        }
+                }
         }
     }
 }

@@ -9,15 +9,17 @@ mod posn;
 mod moves;
 mod player;
 mod randomplayer;
+mod heuristicplayer;
 mod eval;
 
 use posn::*;
 use player::*;
 use eval::*;
 use randomplayer::*;
+use heuristicplayer::*;
 
 extern crate getopts;
-use getopts::Options;
+use getopts::{Options, Matches};
 use std::env;
 use std::process::exit;
 use std::io::{stdin, stderr, Write};
@@ -33,10 +35,9 @@ macro_rules! displayln {
     ($($a:expr),*) => (if unsafe {DISPLAY_GAME} {println!($($a),*);})
 }
 
-/// Have the program play "against itself" via random moves,
-/// displaying the progress of the game. Return the game
+/// Play a game, ddisplaying progress. Return the game
 /// result.
-fn random_game(posn: &mut Posn, players: &mut [&mut Player;2])
+fn play_game(posn: &mut Posn, players: &mut [Box<Player>;2])
   -> Option<Color> {
     // XXX Apparently since result is provably only assigned
     // once, the compiler does not need it to be
@@ -78,12 +79,27 @@ fn random_game(posn: &mut Posn, players: &mut [&mut Player;2])
     }
 }
 
-/// Run a self game and display the game result.
-fn run_self_game(posn: &mut Posn) {
-    let mut white = RandomPlayer::new();
-    let mut black = RandomPlayer::new();
-    let mut players: [&mut Player;2] = [&mut white, &mut black];
-    let result = random_game(posn, &mut players);
+/// Dig the given color's player type out of the arguments
+/// and construct the player.
+fn select_player(opts: &Options, args: &Matches,
+                 color: &str) -> Box<Player> {
+    let name = match args.opt_str(color) {
+        Some(s) => s,
+        None => usage(opts)
+    };
+    match &name[..] {
+        "random" => { Box::new(RandomPlayer::new()) },
+        "heuristic" => { Box::new(HeuristicPlayer::new()) },
+        _ => usage(opts)
+    }
+}
+
+/// Run a game and display the game result.
+fn run_game(posn: &mut Posn, opts: &Options, args: &Matches) {
+    let white = select_player(opts, args, "white");
+    let black = select_player(opts, args, "black");
+    let mut players: [Box<Player>;2] = [white, black];
+    let result = play_game(posn, &mut players);
     match result {
         Some(color) => displayln!("{} wins", color),
         None => displayln!("draw")
@@ -99,8 +115,9 @@ fn run_genmoves(posn: &mut Posn) {
     };
 }
 
-fn usage(opts: Options) -> ! {
-    let brief = format!("woodpieces: usage: woodpieces [flags]");
+fn usage(opts: &Options) -> ! {
+    let brief = format!("woodpieces: usage: \
+                         --white <player> --black <player> [options]");
     write!(stderr(), "{}", opts.usage(&brief)).expect("could not write usage");
     exit(1);
 }
@@ -113,11 +130,13 @@ fn main() {
     opts.optflag("", "posn", "read initial position from stdin");
     opts.optflag("", "quiet", "do not display game progress");
     opts.optflag("", "genmoves", "generate moves for position and exit");
+    opts.optopt("", "white", "white player", "PLAYER");
+    opts.optopt("", "black", "black player", "PLAYER");
     let matches = match opts.parse(&args[1..]) {
         Ok(m) => m,
         Err(f) => {
             writeln!(stderr(), "{}\n", f).expect("cannot show usage");
-            usage(opts);
+            usage(&opts);
         }
     };
 
@@ -141,5 +160,5 @@ fn main() {
     };
 
     // Play a demo game.
-    run_self_game(&mut posn);
+    run_game(&mut posn, &opts, &matches);
 }
