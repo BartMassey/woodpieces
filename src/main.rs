@@ -49,21 +49,22 @@ fn random_game(posn: &mut Posn, players: &mut [&mut Player;2])
         // Obtain and display the chosen move.
         let ref mut player = players[posn.on_move as usize];
         let selection = player.select_move(posn);
-        let chosen_move = match selection {
+        let (chosen_move, move_value) = match selection {
             None => {
                 result = Loss;
                 break;
             },
             Some(choice) => choice
         };
-        displayln!("{}", chosen_move);
+        displayln!("{} ({})", chosen_move, move_value);
         displayln!();
         // Make the move and return the win or draw if
         // the game is over.
-        match posn.make_move(chosen_move) {
-            (Playing(_), _) => (),
-            (move_result, _) => {
-                result = move_result;
+        let (move_result, _) = posn.make_move(chosen_move);
+        match move_result {
+            Playing(_) => (),
+            final_result => {
+                result = final_result;
                 break;
             }
         };

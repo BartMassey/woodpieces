@@ -6,6 +6,7 @@
 use posn::*;
 use moves::*;
 use player::*;
+use eval::*;
 
 extern crate rand;
 use self::rand::Rng;
@@ -29,7 +30,7 @@ impl RandomPlayer {
 impl Player for RandomPlayer {
 
     /// Randomly select a move.
-    fn select_move(&mut self, posn: &mut Posn) -> Option<Move> {
+    fn select_move(&mut self, posn: &mut Posn) -> Option<(Move, PosnValue)> {
         // Generate the moves, losing if there aren't any.
         let moves = posn.movegen();
         let nmoves = moves.len();
@@ -41,6 +42,10 @@ impl Player for RandomPlayer {
         let between = Range::new(0, nmoves);
         let move_number = between.ind_sample(&mut self.rng);
         let chosen_move = moves[move_number];
-        Some(chosen_move)
+        // Find out what our move nets us, then undo it.
+        let (move_value, undo) = posn.make_move(chosen_move);
+        posn.unmake_move(chosen_move, undo);
+        // Report.
+        Some((chosen_move, move_value))
     }
 }

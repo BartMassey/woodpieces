@@ -5,6 +5,8 @@
 
 use posn::*;
 
+use std::fmt;
+
 /// Value of current position.
 #[derive(Clone, Copy, PartialEq)]
 pub enum PosnValue {
@@ -19,6 +21,17 @@ pub enum PosnValue {
     Playing(f32)
 }
 pub use self::PosnValue::*;
+
+impl fmt::Display for PosnValue {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match *self {
+            Win => write!(f, "+"),
+            Loss => write!(f, "-"),
+            Draw => write!(f, "="),
+            Playing(val) => write!(f, "{:+.2}", val)
+        }
+    }
+}
 
 /// XXX Rust doesn't like to decide `f32` equality because NaN.
 /// We won't have any NaNs.
