@@ -84,9 +84,18 @@ fn run_self_game(posn: &mut Posn) {
     let mut players: [&mut Player;2] = [&mut white, &mut black];
     let result = random_game(posn, &mut players);
     match result {
-        Some(color) => println!("{} wins", color),
-        None => println!("draw")
+        Some(color) => displayln!("{} wins", color),
+        None => displayln!("draw")
     }
+}
+
+/// Display the moves for the current position.
+fn run_genmoves(posn: &mut Posn) {
+    let mut moves = posn.movegen();
+    moves.sort();
+    for m in moves {
+        println!("{}", m);
+    };
 }
 
 fn usage(opts: Options) -> ! {
@@ -100,8 +109,9 @@ fn main() {
     // Parse arguments.
     let args: Vec<String> = env::args().collect();
     let mut opts = Options::new();
-    opts.optflag("p", "posn", "read initial position from stdin");
-    opts.optflag("q", "quiet", "do not display game progress");
+    opts.optflag("", "posn", "read initial position from stdin");
+    opts.optflag("", "quiet", "do not display game progress");
+    opts.optflag("", "genmoves", "generate moves for position and exit");
     let matches = match opts.parse(&args[1..]) {
         Ok(m) => m,
         Err(f) => {
@@ -111,16 +121,22 @@ fn main() {
     };
 
     // Shut the program up when called for.
-    if matches.opt_present("q") {
+    if matches.opt_present("quiet") {
         unsafe {DISPLAY_GAME = false};
     };
 
     // Get initial position.
-    let mut posn = if matches.opt_present("p") {
+    let mut posn = if matches.opt_present("posn") {
         let mut f = stdin();
         Posn::read(&mut f).expect("could not read position")
     } else {
         Posn::initial()
+    };
+
+    // Just test the move generator.
+    if matches.opt_present("genmoves") {
+        run_genmoves(&mut posn);
+        return;
     };
 
     // Play a demo game.

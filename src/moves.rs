@@ -7,6 +7,7 @@ use std::fmt;
 use std::str::FromStr;
 use posn::*;
 use eval::*;
+use std::cmp::Ordering;
 
 /// Move parsing error.
 #[derive(Debug)]
@@ -54,7 +55,23 @@ impl FromStr for Loc {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// We want to order locations algebraically, which is
+/// backward from the derived order.
+impl Ord for Loc {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let Loc{r: rs, c: cs} = *self;
+        let Loc{r: ro, c: co} = *other;
+        (cs, rs).cmp(&(co, ro))
+    }
+}
+
+impl PartialOrd for Loc {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Move {
     /// Start location of move.
     start: Loc,
