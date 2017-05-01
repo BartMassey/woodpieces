@@ -89,10 +89,24 @@ fn select_player(opts: &Options, args: &Matches,
         Some(s) => s,
         None => usage(opts)
     };
-    match &name[..] {
+    let desc: Vec<&str> = name.split(":").collect();
+    match desc[0] {
         "random" => { Box::new(RandomPlayer::new()) },
         "heuristic" => { Box::new(HeuristicPlayer::new()) },
-        "negamax" => { Box::new(NegamaxPlayer::new(4)) },
+        "negamax" => {
+            if desc.len() > 2 {
+                usage(opts)
+            };
+            let depth = if desc.len() == 2 {
+                match desc[1].parse::<usize>() {
+                    Ok(n) => n,
+                    Err(_) => usage(opts)
+                }
+            } else {
+                4
+            };
+            Box::new(NegamaxPlayer::new(depth))
+        },
         _ => usage(opts)
     }
 }
@@ -119,9 +133,12 @@ fn run_genmoves(posn: &mut Posn) {
 }
 
 fn usage(opts: &Options) -> ! {
-    let brief = format!("woodpieces: usage: \
-                         --white <player> --black <player> [options]");
+    let brief = format!("woodpieces: usage: woodpieces [options]");
     write!(stderr(), "{}", opts.usage(&brief)).expect("could not write usage");
+    write!(stderr(), "\nAvailable Players:\n    \
+                      random\n    \
+                      heuristic\n    \
+                      negamax:<depth>\n").expect("could not write players");
     exit(1);
 }
 
