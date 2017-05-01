@@ -9,6 +9,10 @@ use posn::*;
 use eval::*;
 use std::cmp::Ordering;
 
+/// When true, verify that incremental eval gives the same
+/// answer as full eval (slow).
+pub static mut CHECK_INCREMENTAL_EVAL: bool = false;
+
 /// Move parsing error.
 #[derive(Debug)]
 pub struct ParseMoveError(String);
@@ -311,15 +315,20 @@ impl Posn {
             } else if self.on_move == White && self.move_num > GAME_LENGTH {
                 Draw
             } else {
-                let apv =
-                  self.posn_value.adjust(source, old_source, dest);
-                self.posn_value = apv.negate();
-                apv
+                self.posn_value.adjust(source, old_source, dest)
             };
         // Update the board and return the necessary
         // information.
+        self.posn_value = result.negate();
         self.board[rs][cs] = Empty;
         self.board[re][ce] = source;
+        if unsafe {CHECK_INCREMENTAL_EVAL} {
+            let val = self.value();
+            if self.posn_value != val {
+                panic!(format!("value {} eval {}\n{}",
+                               self.posn_value, val, self));
+            };
+        };
         return (result, undo);
     }
 

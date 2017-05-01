@@ -15,6 +15,7 @@ mod negamaxplayer;
 
 use posn::*;
 use player::*;
+use moves::*;
 use eval::*;
 use randomplayer::*;
 use heuristicplayer::*;
@@ -154,6 +155,8 @@ fn main() {
     opts.optflag("", "posn", "read initial position from stdin");
     opts.optflag("", "quiet", "do not display game progress");
     opts.optflag("", "genmoves", "generate moves for position and exit");
+    opts.optflag("", "check-eval", "check incremental eval \
+                                    against full");
     opts.optopt("", "white", "white player", "PLAYER");
     opts.optopt("", "black", "black player", "PLAYER");
     let matches = match opts.parse(&args[1..]) {
@@ -167,6 +170,11 @@ fn main() {
     // Shut the program up when called for.
     if matches.opt_present("quiet") {
         unsafe {DISPLAY_GAME = false};
+    };
+
+    // Turn on checking of incremental eval when asked for.
+    if matches.opt_present("check-eval") {
+        unsafe { CHECK_INCREMENTAL_EVAL = true };
     };
 
     // Get initial position.
