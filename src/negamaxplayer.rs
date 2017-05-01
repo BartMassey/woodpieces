@@ -10,14 +10,14 @@ use eval::*;
 
 /// The negamax player remembers its target search depth.
 pub struct NegamaxPlayer {
-    max_depth: usize
+    remaining_depth: usize
 }
 
 impl NegamaxPlayer {
     
     /// Create a new negamax player.
-    pub fn new(max_depth: usize) -> Self {
-        NegamaxPlayer {max_depth: max_depth}
+    pub fn new(remaining_depth: usize) -> Self {
+        NegamaxPlayer {remaining_depth: remaining_depth}
     }
 }
         
@@ -43,7 +43,7 @@ impl Player for NegamaxPlayer {
                     best_value = Win;
                 },
                 Playing(_) => {
-                    move_value = posn.negamax(self.max_depth).negate();
+                    move_value = posn.negamax(self.remaining_depth).negate();
                 },
                 _ => ()
             };

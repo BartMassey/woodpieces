@@ -105,7 +105,11 @@ fn select_player(opts: &Options, args: &Matches,
             } else {
                 4
             };
-            Box::new(NegamaxPlayer::new(depth))
+            if depth == 0 {
+                writeln!(stderr(), "depth must be positive").unwrap();
+                usage(opts)
+            }
+            Box::new(NegamaxPlayer::new(depth - 1))
         },
         _ => usage(opts)
     }
@@ -134,11 +138,11 @@ fn run_genmoves(posn: &mut Posn) {
 
 fn usage(opts: &Options) -> ! {
     let brief = format!("woodpieces: usage: woodpieces [options]");
-    write!(stderr(), "{}", opts.usage(&brief)).expect("could not write usage");
+    write!(stderr(), "{}", opts.usage(&brief)).unwrap();
     write!(stderr(), "\nAvailable Players:\n    \
                       random\n    \
                       heuristic\n    \
-                      negamax:<depth>\n").expect("could not write players");
+                      negamax:<depth>\n").unwrap();
     exit(1);
 }
 
@@ -155,7 +159,7 @@ fn main() {
     let matches = match opts.parse(&args[1..]) {
         Ok(m) => m,
         Err(f) => {
-            writeln!(stderr(), "{}\n", f).expect("cannot show usage");
+            writeln!(stderr(), "{}\n", f).unwrap();
             usage(&opts);
         }
     };
