@@ -95,9 +95,10 @@ impl PartialOrd for PosnValue {
 
 #[test]
 fn posnvalue_ord_tests() {
-    let values = [Loss, Playing(-1.0), Draw, Playing(1.0), Win];
-    for i in 0..5 {
-        for j in 0..5 {
+    let values = [Loss, Playing(-1.0), Playing(-0.5), Draw,
+                  Playing(0.5), Playing(1.0), Win];
+    for i in 0..values.len() {
+        for j in 0..values.len() {
             if i < j {
                 assert!(values[i] < values[j]);
             } else if i > j {
@@ -107,12 +108,14 @@ fn posnvalue_ord_tests() {
             }
         };
     };
-    for i in 0..2 {
-        assert!(values[i] < Playing(0.0));
-    };
-    assert!(Draw == Playing(0.0));
-    for i in 3..5 {
-        assert!(values[i] > Playing(0.0));
+    for i in 0..values.len() {
+        if values[i] < Draw {
+            assert!(values[i] < Playing(0.0));
+        } else if values[i] > Draw {
+            assert!(values[i] > Playing(0.0));
+        } else {
+            assert!(values[i] == Playing(0.0));
+        }
     };
 }
 
