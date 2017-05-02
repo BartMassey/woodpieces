@@ -7,10 +7,7 @@ use posn::*;
 use moves::*;
 use player::*;
 use eval::*;
-
-extern crate rand;
-use self::rand::Rng;
-use self::rand::distributions::*;
+use randint::*;
 
 /// The random player caches its RNG for efficiency.
 pub struct RandomPlayer {
@@ -22,7 +19,7 @@ impl RandomPlayer {
     /// Create a new random player.
     pub fn new() -> Self {
         RandomPlayer {
-            rng: Box::new(rand::thread_rng())
+            rng: Box::new(thread_rng())
         }
     }
 }
@@ -37,10 +34,8 @@ impl Player for RandomPlayer {
         if nmoves == 0 {
             return None
         };
-        // Select a random move. XXX Gosh Rust's RNG
-        // interface is ugly.
-        let between = Range::new(0, nmoves);
-        let move_number = between.ind_sample(&mut self.rng);
+        // Select a random move.
+        let move_number = self.rng.randint(nmoves);
         let chosen_move = moves[move_number];
         // Find out what our move nets us, then undo it.
         let (move_value, undo) = posn.make_move(chosen_move);

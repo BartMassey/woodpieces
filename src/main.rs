@@ -9,6 +9,7 @@ mod posn;
 mod moves;
 mod player;
 mod eval;
+mod randint;
 
 use posn::*;
 use player::*;

@@ -7,17 +7,24 @@ use posn::*;
 use moves::*;
 use player::*;
 use eval::*;
+use randint::*;
 
-/// The negamax player remembers its target search depth.
+/// Negamax player state.
 pub struct NegamaxPlayer {
-    remaining_depth: usize
+    /// RNG for picking a random best move.
+    rng: Box<Rng>,
+    /// Search depth.
+    search_depth: usize
 }
 
 impl NegamaxPlayer {
     
     /// Create a new negamax player.
-    pub fn new(remaining_depth: usize) -> Self {
-        NegamaxPlayer {remaining_depth: remaining_depth}
+    pub fn new(search_depth: usize) -> Self {
+        NegamaxPlayer {
+            rng: Box::new(thread_rng()),
+            search_depth: search_depth
+        }
     }
 }
         
@@ -34,20 +41,27 @@ impl Player for NegamaxPlayer {
         // Select a move based on negamax value.
         let mut best_move = None;
         let mut best_value = Loss;
+        // Count for reservoir sampling.
+        let mut nbest = 1;
         // Find a best move.
         for m in moves {
-            let (mut move_value, undo) = posn.make_move(m);
-            match move_value {
-                Win => {
-                    best_move = Some(m);
-                    best_value = Win;
-                },
+            let (posn_value, undo) = posn.make_move(m);
+            let move_value = match posn_value {
                 Playing(_) => {
-                    move_value = posn.negamax(self.remaining_depth).negate();
+                    posn.negamax(self.search_depth).negate()
                 },
-                _ => ()
+                v => v
             };
-            if best_move == None || move_value > best_value {
+            let mut save_move = best_move == None;
+            if !save_move && move_value > best_value {
+                nbest = 1;
+                save_move = true;
+            };
+            if !save_move && move_value == best_value {
+                nbest += 1;
+                save_move = self.rng.randint(nbest) == 0;
+            };
+            if save_move {
                 best_move = Some(m);
                 best_value = move_value;
             };
