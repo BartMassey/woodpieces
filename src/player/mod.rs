@@ -3,11 +3,9 @@
 
 //! The players.
 mod random;
-mod heuristic;
 mod negamax;
 
 pub use self::random::*;
-pub use self::heuristic::*;
 pub use self::negamax::*;
 
 /// Player interface.

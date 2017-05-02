@@ -87,7 +87,7 @@ fn select_player(opts: &Options, args: &Matches,
     let desc: Vec<&str> = name.split(":").collect();
     match desc[0] {
         "random" => { Box::new(RandomPlayer::new()) },
-        "heuristic" => { Box::new(HeuristicPlayer::new()) },
+        "heuristic" => { Box::new(NegamaxPlayer::new(1)) },
         "negamax" => {
             if desc.len() > 2 {
                 usage(opts)
