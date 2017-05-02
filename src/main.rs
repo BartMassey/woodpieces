@@ -9,17 +9,11 @@ mod posn;
 mod moves;
 mod player;
 mod eval;
-mod randomplayer;
-mod heuristicplayer;
-mod negamaxplayer;
 
 use posn::*;
 use player::*;
 use moves::*;
 use eval::*;
-use randomplayer::*;
-use heuristicplayer::*;
-use negamaxplayer::*;
 
 extern crate getopts;
 use getopts::{Options, Matches};
