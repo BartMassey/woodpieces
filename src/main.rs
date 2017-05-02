@@ -107,6 +107,11 @@ fn select_player(opts: &Options, args: &Matches,
             }
             Box::new(NegamaxPlayer::new(depth - 1))
         },
+        "connect" => {
+            let _ = Box::new(IMCSPlayer::new("woodpieces", desc[1],
+                                             "imcs.svcs.cs.pdx.edu", "3589"));
+            exit(0);
+        },
         _ => usage(opts)
     }
 }

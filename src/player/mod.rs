@@ -4,9 +4,11 @@
 //! The players.
 mod random;
 mod negamax;
+mod imcs;
 
 pub use self::random::*;
 pub use self::negamax::*;
+pub use self::imcs::*;
 
 /// Player interface.
 
