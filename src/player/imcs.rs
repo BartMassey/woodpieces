@@ -82,18 +82,8 @@ impl Connection {
         }
     }
 
-}
-
-/// The IMCS player caches its state.
-pub struct IMCSPlayer {
-    server: Connection
-}
-
-
-impl IMCSPlayer {
-    
     /// Create and initialize a new player.
-    pub fn new(username: &str, password: &str,
+    pub fn connect(username: &str, password: &str,
                host: &str, port: &str) -> Self {
         let mut server = Connection::new(host, port);
         let version = server.expect("100").unwrap();
@@ -102,8 +92,50 @@ impl IMCSPlayer {
         };
         server.send(&format!("me {} {}", username, password));
         let _ = server.expect("201").unwrap();
+        server
+    }
+}
+
+/// The IMCS player caches its state.
+pub struct IMCSPlayer {
+    server: Connection,
+    game_id: String
+}
+
+
+fn start_code(color: Color) -> &'static str {
+    match color {
+        White => "105",
+        Black => "106"
+    }
+}
+
+impl IMCSPlayer {
+    
+    /// Accept a game on the connection
+    pub fn accept(username: &str, password: &str,
+                 host: &str, port: &str,
+                 color: Color, game_id: &str) -> Self {
+        let mut server = Connection::connect(username, password, host, port);
+        server.send(&format!("accept {}", game_id));
+        let _ = server.expect(start_code(color)).unwrap();
         IMCSPlayer {
-            server: server
+            server: server,
+            game_id: game_id.to_string()
+        }
+    }
+
+    /// Offer a game on the connection
+    pub fn offer(username: &str, password: &str,
+                 host: &str, port: &str, color: Color) -> Self {
+        let mut server = Connection::connect(username, password, host, port);
+        server.send(&format!("offer {}", color));
+        let offer = server.expect("103").unwrap();
+        let game_id = offer.split(" ").next().unwrap();
+        let _ = server.expect(start_code(color)).unwrap();
+        IMCSPlayer {
+            server: server,
+            game_id: game_id.to_string()
         }
     }
 }

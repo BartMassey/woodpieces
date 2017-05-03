@@ -80,8 +80,13 @@ fn play_game(posn: &mut Posn, players: &mut [Box<Player>;2])
 /// Dig the given color's player type out of the arguments
 /// and construct the player.
 fn select_player(opts: &Options, args: &Matches,
-                 color: &str) -> Box<Player> {
-    let name = match args.opt_str(color) {
+                 color_arg: &str) -> Box<Player> {
+    let color = match color_arg {
+        "white" => White,
+        "black" => Black,
+        _ => panic!(format!("bad color {}", color_arg))
+    };
+    let name = match args.opt_str(color_arg) {
         Some(s) => s,
         None => usage(opts)
     };
@@ -107,9 +112,24 @@ fn select_player(opts: &Options, args: &Matches,
             }
             Box::new(NegamaxPlayer::new(depth - 1))
         },
-        "connect" => {
-            let _ = Box::new(IMCSPlayer::new("woodpieces", desc[1],
-                                             "imcs.svcs.cs.pdx.edu", "3589"));
+        "offer" => {
+            if desc.len() != 2 {
+                usage(opts)
+            };
+            let _ = Box::new(IMCSPlayer::offer(
+                "woodpieces", desc[1],
+                "imcs.svcs.cs.pdx.edu", "3589",
+                color.opponent()));
+            exit(0);
+        },
+        "accept" => {
+            if desc.len() != 3 {
+                usage(opts)
+            };
+            let _ = Box::new(IMCSPlayer::accept(
+                "woodpieces", desc[1],
+                "imcs.svcs.cs.pdx.edu", "3589",
+                color.opponent(), desc[2]));
             exit(0);
         },
         _ => usage(opts)
