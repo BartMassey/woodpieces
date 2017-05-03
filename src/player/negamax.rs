@@ -4,7 +4,6 @@
 //! Negamax player.
 
 use posn::*;
-use moves::*;
 use player::*;
 use eval::*;
 use randint::*;
@@ -31,12 +30,12 @@ impl NegamaxPlayer {
 impl Player for NegamaxPlayer {
 
     // Select a move based on negamax value at target depth.
-    fn select_move(&mut self, posn: &mut Posn) -> Option<(Move, PosnValue)> {
+    fn select_move(&mut self, posn: &mut Posn) -> MoveResult {
         // Generate the moves, losing if there aren't any.
         let moves = posn.movegen();
         let nmoves = moves.len();
         if nmoves == 0 {
-            return None
+            return GameOver(Loss)
         };
         // Select a move based on negamax value.
         let mut best_move = None;
@@ -69,7 +68,7 @@ impl Player for NegamaxPlayer {
         };
         // Report.
         match best_move {
-            Some(chosen_move) => Some((chosen_move, best_value)),
+            Some(chosen_move) => NextMove(chosen_move, Some(best_value)),
             None => panic!("failed to choose a move")
         }
     }

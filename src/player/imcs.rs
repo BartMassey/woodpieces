@@ -6,13 +6,13 @@
 //! from which this code liberally borrows.
 
 use posn::*;
-use moves::*;
 use player::*;
-use eval::*;
 
 use std::io::prelude::*;
 use std::io::{BufReader, stderr};
 use std::net::TcpStream;
+use std::process::exit;
+use std::str::FromStr;
 
 extern crate encoding;
 use self::encoding::{Encoding, EncoderTrap};
@@ -64,6 +64,15 @@ impl Connection {
         result.to_string()
     }
 
+    fn get_nonempty_line(&mut self) -> String {
+        loop {
+            let next_line = self.get_line();
+            if &next_line != "" {
+                return next_line;
+            }
+        }
+    }
+
     fn expect(&mut self, expect_code: &str) -> Option<String> {
         let response = self.get_line();
         if &response[3..4] != " " {
@@ -98,8 +107,12 @@ impl Connection {
 
 /// The IMCS player caches its state.
 pub struct IMCSPlayer {
+    /// Connection to remote server.
     server: Connection,
-    game_id: String
+    /// Color being played by this program. This is the
+    /// color we turn up on the server as, and the opposite
+    /// of the color that we were invoked as.
+    color: Color
 }
 
 
@@ -121,7 +134,7 @@ impl IMCSPlayer {
         let _ = server.expect(start_code(color)).unwrap();
         IMCSPlayer {
             server: server,
-            game_id: game_id.to_string()
+            color: color
         }
     }
 
@@ -132,19 +145,44 @@ impl IMCSPlayer {
         server.send(&format!("offer {}", color));
         let offer = server.expect("103").unwrap();
         let game_id = offer.split(" ").next().unwrap();
+        writeln!(stderr(), "offering {} game {}", color, game_id).unwrap();
         let _ = server.expect(start_code(color)).unwrap();
         IMCSPlayer {
             server: server,
-            game_id: game_id.to_string()
+            color: color
         }
     }
 }
         
 impl Player for IMCSPlayer {
 
-    /// Randomly select a move.
-    fn select_move(&mut self, posn: &mut Posn)
-                       -> Option<(Move, PosnValue)> {
-        None
+    /// Obtain a move from the opponent.
+    fn select_move(&mut self, posn: &mut Posn) -> MoveResult {
+        assert!(self.color == posn.on_move.opponent());
+        let resp = self.server.get_nonempty_line();
+        let resp_words: Vec<&str> = resp.split(" ").collect();
+        let nwords = resp_words.len();
+        assert!(nwords > 0);
+        match resp_words[0] {
+            "!" => {
+                if nwords != 2 {
+                    writeln!(stderr(), "malformed move report {}", resp)
+                        .unwrap();
+                    exit(1);
+                };
+                if let Ok(opp_move) = FromStr::from_str(resp_words[1]) {
+                    NextMove(opp_move, None)
+                } else {
+                    writeln!(stderr(), "malformed move {}", resp).unwrap();
+                    exit(1);
+                }
+            },
+            "=" => panic!("not yet"),
+            _ => {
+                writeln!(stderr(), "malformed server response {}", resp)
+                    .unwrap();
+                exit(1);
+            }
+        }
     }
 }

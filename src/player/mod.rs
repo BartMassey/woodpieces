@@ -1,7 +1,9 @@
 // Wooden Pieces
 // Copyright © 2017 Bart Massey
 
-//! The players.
+//! Player interface.
+
+/// The players.
 mod random;
 mod negamax;
 mod imcs;
@@ -10,17 +12,31 @@ pub use self::random::*;
 pub use self::negamax::*;
 pub use self::imcs::*;
 
-/// Player interface.
-
 use posn::*;
 use moves::*;
 use eval::*;
 
+/// Things a player can say.
+pub enum MoveResult {
+    /// A move has been selected. If it has
+    /// an evaluation, indicate it.
+    NextMove(Move, Option<PosnValue>),
+    /// The game is over.
+    GameOver(PosnValue)
+}
+pub use self::MoveResult::*;
+    
+
+/// A game player selects moves and maybe ships them
+/// externally.
 pub trait Player {
     /// Given a position, pick a move according to a
     /// criterion.  Leave the position how it was found.
     /// Return the selected move, or `None` if no move is
     /// available. The position should be in progress.
-    fn select_move(&mut self, posn: &mut Posn)
-      -> Option<(Move, PosnValue)>;
+    fn select_move(&mut self, posn: &mut Posn) -> MoveResult;
+
+    /// Send a move to an external player. By default, this
+    /// does nothing.
+    fn report_move(&mut self, _: Move) {}
 }

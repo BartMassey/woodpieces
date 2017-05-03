@@ -4,7 +4,6 @@
 //! Random player.
 
 use posn::*;
-use moves::*;
 use player::*;
 use eval::*;
 use randint::*;
@@ -27,20 +26,17 @@ impl RandomPlayer {
 impl Player for RandomPlayer {
 
     /// Randomly select a move.
-    fn select_move(&mut self, posn: &mut Posn) -> Option<(Move, PosnValue)> {
+    fn select_move(&mut self, posn: &mut Posn) -> MoveResult {
         // Generate the moves, losing if there aren't any.
         let moves = posn.movegen();
         let nmoves = moves.len();
         if nmoves == 0 {
-            return None
+            return GameOver(Loss)
         };
         // Select a random move.
         let move_number = self.rng.randint(nmoves);
         let chosen_move = moves[move_number];
-        // Find out what our move nets us, then undo it.
-        let (move_value, undo) = posn.make_move(chosen_move);
-        posn.unmake_move(chosen_move, undo);
         // Report.
-        Some((chosen_move, move_value))
+        NextMove(chosen_move, None)
     }
 }
