@@ -46,12 +46,11 @@ fn play_game(posn: &mut Posn, white: &mut Box<Player>, black: &mut Box<Player>)
         // Display the current position.
         display!("{}", posn);
         // Obtain and display the chosen move.
-        let (player, opponent): (&mut Box<Player>, &mut Box<Player>) =
-            match posn.on_move {
-                White => (white, black),
-                Black => (black, white)
-            };
-        match player.select_move(posn) {
+        let selection = match posn.on_move {
+            White => white.select_move(posn),
+            Black => black.select_move(posn)
+        };
+        match selection {
             NextMove(chosen_move, opt_value) => {
                 if let Some(move_value) = opt_value {
                     displayln!("{} ({})", chosen_move, move_value)
@@ -59,7 +58,12 @@ fn play_game(posn: &mut Posn, white: &mut Box<Player>, black: &mut Box<Player>)
                     displayln!("{}", chosen_move)
                 }
                 displayln!();
-                opponent.report_move(posn, chosen_move);
+                // Report the move to the other side.
+                // Usually it will be ignored.
+                match posn.on_move {
+                    White => black.report_move(posn, chosen_move),
+                    Black => white.report_move(posn, chosen_move)
+                };
                 // Make the move and return the win or draw if
                 // the game is over.
                 let (move_result, _) = posn.make_move(chosen_move);
@@ -125,21 +129,19 @@ fn select_player(opts: &Options, args: &Matches,
             if desc.len() != 2 {
                 usage(opts)
             };
-            let _ = Box::new(IMCSPlayer::offer(
+            Box::new(IMCSPlayer::offer(
                 "woodpieces", desc[1],
                 "imcs.svcs.cs.pdx.edu", "3589",
-                color.opponent()));
-            exit(0);
+                color.opponent()))
         },
         "accept" => {
             if desc.len() != 3 {
                 usage(opts)
             };
-            let _ = Box::new(IMCSPlayer::accept(
+            Box::new(IMCSPlayer::accept(
                 "woodpieces", desc[1],
                 "imcs.svcs.cs.pdx.edu", "3589",
-                color.opponent(), desc[2]));
-            exit(0);
+                color.opponent(), desc[2]))
         },
         _ => usage(opts)
     }
@@ -147,9 +149,9 @@ fn select_player(opts: &Options, args: &Matches,
 
 /// Run a game and display the game result.
 fn run_game(posn: &mut Posn, opts: &Options, args: &Matches) {
-    let mut white = select_player(opts, args, "white");
-    let mut black = select_player(opts, args, "black");
-    let result = play_game(posn, &mut white, &mut black);
+    let ref mut white = select_player(opts, args, "white");
+    let ref mut black = select_player(opts, args, "black");
+    let result = play_game(posn, white, black);
     match result {
         Some(color) => displayln!("{} wins", color),
         None => displayln!("draw")

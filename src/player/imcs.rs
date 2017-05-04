@@ -143,7 +143,8 @@ impl IMCSPlayer {
                  color: Color, game_id: &str) -> Self {
         let mut server = Connection::connect(username, password, host, port);
         server.send(&format!("accept {}", game_id));
-        let _ = server.expect(start_code(color)).unwrap();
+        let _ = server.expect(start_code(color.opponent()))
+            .expect("accepted wrong color");
         IMCSPlayer {
             server: server,
             color: color
@@ -155,10 +156,13 @@ impl IMCSPlayer {
                  host: &str, port: &str, color: Color) -> Self {
         let mut server = Connection::connect(username, password, host, port);
         server.send(&format!("offer {}", color));
-        let offer = server.expect("103").unwrap();
-        let game_id = offer.split(" ").next().unwrap();
+        let offer = server.expect("103")
+            .expect("unexpected offer response");
+        let game_id = offer.split(" ").next()
+            .expect("unexpected offer response format");
         report!("offering {} game {}", color, game_id);
-        let _ = server.expect(start_code(color)).unwrap();
+        let _ = server.expect(start_code(color))
+            .expect("unexpected game start response");
         IMCSPlayer {
             server: server,
             color: color
@@ -217,6 +221,7 @@ impl Player for IMCSPlayer {
     }
 
     fn report_move(&mut self, cpu_posn: &Posn, cpu_move: Move) {
+        assert!(self.color == cpu_posn.on_move);
         let mut posn_strs = Vec::new();
         for _ in 0..NROWS + 1 {
             let line = self.server.get_nonempty_line();
