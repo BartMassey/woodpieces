@@ -143,7 +143,7 @@ impl IMCSPlayer {
                  color: Color, game_id: &str) -> Self {
         let mut server = Connection::connect(username, password, host, port);
         server.send(&format!("accept {}", game_id));
-        let _ = server.expect(start_code(color.opponent()))
+        let _ = server.expect(start_code(color))
             .expect("accepted wrong color");
         IMCSPlayer {
             server: server,
@@ -168,8 +168,23 @@ impl IMCSPlayer {
             color: color
         }
     }
+
+    /// Read a position from the server and return it.
+    fn read_posn(&mut self) -> Posn {
+        let mut posn_strs = Vec::new();
+        for _ in 0..NROWS + 1 {
+            let line = self.server.get_nonempty_line();
+            posn_strs.push(line);
+        };
+        posn_strs.push("".to_string());
+        let posn_str: &str = &posn_strs.join("\n");
+        match FromStr::from_str(posn_str) {
+            Ok(p) => p,
+            Err(_) => report_fail!("bad position description:\n{}", posn_str)
+        }
+    }
 }
-        
+
 impl Player for IMCSPlayer {
 
     /// Obtain a move from the opponent.
@@ -222,17 +237,7 @@ impl Player for IMCSPlayer {
 
     fn report_move(&mut self, cpu_posn: &Posn, cpu_move: Move) {
         assert!(self.color == cpu_posn.on_move);
-        let mut posn_strs = Vec::new();
-        for _ in 0..NROWS + 1 {
-            let line = self.server.get_nonempty_line();
-            posn_strs.push(line);
-        };
-        posn_strs.push("".to_string());
-        let posn_str: &str = &posn_strs.join("\n");
-        let posn: Posn = match FromStr::from_str(posn_str) {
-            Ok(p) => p,
-            Err(_) => report_fail!("bad position description:\n{}", posn_str)
-        };
+        let posn = self.read_posn();
         if posn != *cpu_posn {
             report_fail!("position mismatch")
         };
