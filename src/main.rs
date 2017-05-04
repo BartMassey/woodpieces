@@ -35,7 +35,7 @@ macro_rules! displayln {
 
 /// Play a game, ddisplaying progress. Return the game
 /// result.
-fn play_game(posn: &mut Posn, players: &mut [Box<Player>;2])
+fn play_game(posn: &mut Posn, white: &mut Box<Player>, black: &mut Box<Player>)
   -> Option<Color> {
     // XXX Apparently since result is provably only assigned
     // once, the compiler does not need it to be
@@ -46,7 +46,11 @@ fn play_game(posn: &mut Posn, players: &mut [Box<Player>;2])
         // Display the current position.
         display!("{}", posn);
         // Obtain and display the chosen move.
-        let ref mut player = players[posn.on_move as usize];
+        let (player, opponent): (&mut Box<Player>, &mut Box<Player>) =
+            match posn.on_move {
+                White => (white, black),
+                Black => (black, white)
+            };
         match player.select_move(posn) {
             NextMove(chosen_move, opt_value) => {
                 if let Some(move_value) = opt_value {
@@ -55,6 +59,7 @@ fn play_game(posn: &mut Posn, players: &mut [Box<Player>;2])
                     displayln!("{}", chosen_move)
                 }
                 displayln!();
+                opponent.report_move(posn, chosen_move);
                 // Make the move and return the win or draw if
                 // the game is over.
                 let (move_result, _) = posn.make_move(chosen_move);
@@ -142,10 +147,9 @@ fn select_player(opts: &Options, args: &Matches,
 
 /// Run a game and display the game result.
 fn run_game(posn: &mut Posn, opts: &Options, args: &Matches) {
-    let white = select_player(opts, args, "white");
-    let black = select_player(opts, args, "black");
-    let mut players: [Box<Player>;2] = [white, black];
-    let result = play_game(posn, &mut players);
+    let mut white = select_player(opts, args, "white");
+    let mut black = select_player(opts, args, "black");
+    let result = play_game(posn, &mut white, &mut black);
     match result {
         Some(color) => displayln!("{} wins", color),
         None => displayln!("draw")

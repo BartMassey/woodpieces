@@ -7,6 +7,8 @@
 
 use posn::*;
 use player::*;
+use eval::*;
+use moves::*;
 
 use std::io::prelude::*;
 use std::io::{BufReader, stderr};
@@ -17,6 +19,16 @@ use std::str::FromStr;
 extern crate encoding;
 use self::encoding::{Encoding, EncoderTrap};
 use self::encoding::all::ASCII;
+
+/// Provide display of server info to stderr.
+macro_rules! report {
+    ($($a:expr),*) => (writeln!(stderr(), $($a),*).unwrap())
+}
+
+/// Provide display of server failure to stderr, then exit.
+macro_rules! report_fail {
+    ($($a:expr),*) => ({writeln!(stderr(), $($a),*).unwrap(); exit(1);})
+}
 
 /// Connection management.
 struct Connection {
@@ -46,7 +58,7 @@ impl Connection {
     }
 
     fn send(&mut self, cmd: &str) {
-        writeln!(stderr(), "-> {}", cmd).unwrap();
+        report!("-> {}", cmd);
         let cmdstr: &str = &format!("{}\r\n", cmd);
         let cmdbytes = ASCII.encode(cmdstr, EncoderTrap::Strict)
             .expect("could not encode command");
@@ -60,7 +72,7 @@ impl Connection {
         let _ = self.reader.read_line(&mut line)
             .expect("could not read line from server");
         let result = line.trim_right();
-        writeln!(stderr(), "<- {}", result).unwrap();
+        report!("<- {}", result);
         result.to_string()
     }
 
@@ -145,7 +157,7 @@ impl IMCSPlayer {
         server.send(&format!("offer {}", color));
         let offer = server.expect("103").unwrap();
         let game_id = offer.split(" ").next().unwrap();
-        writeln!(stderr(), "offering {} game {}", color, game_id).unwrap();
+        report!("offering {} game {}", color, game_id);
         let _ = server.expect(start_code(color)).unwrap();
         IMCSPlayer {
             server: server,
@@ -166,23 +178,65 @@ impl Player for IMCSPlayer {
         match resp_words[0] {
             "!" => {
                 if nwords != 2 {
-                    writeln!(stderr(), "malformed move report {}", resp)
-                        .unwrap();
-                    exit(1);
+                    report_fail!("malformed move report {}", resp)
                 };
                 if let Ok(opp_move) = FromStr::from_str(resp_words[1]) {
                     NextMove(opp_move, None)
                 } else {
-                    writeln!(stderr(), "malformed move {}", resp).unwrap();
-                    exit(1);
+                    report_fail!("malformed move {}", resp)
                 }
             },
-            "=" => panic!("not yet"),
-            _ => {
-                writeln!(stderr(), "malformed server response {}", resp)
-                    .unwrap();
-                exit(1);
-            }
+            "=" => {
+                if nwords < 2 {
+                    report_fail!("malformed result report {}", resp)
+                };
+                match resp_words[1] {
+                    "draw" => {
+                        let _ = self.server.expect("230");
+                        GameOver(Draw)
+                    },
+                    "W" => {
+                        let _ = self.server.expect("231");
+                        match self.color {
+                            White => GameOver(Loss),
+                            Black => GameOver(Win)
+                        }
+                    },
+                    "B" => {
+                        let _ = self.server.expect("232");
+                        match self.color {
+                            White => GameOver(Win),
+                            Black => GameOver(Loss)
+                        }
+                    },
+                    _ => report_fail!("unknown result report {}", resp)
+                }
+            },
+            _ => report_fail!("malformed server response {}", resp)
         }
     }
+
+    fn report_move(&mut self, cpu_posn: &Posn, cpu_move: Move) {
+        let mut posn_strs = Vec::new();
+        for _ in 0..NROWS + 1 {
+            let line = self.server.get_nonempty_line();
+            posn_strs.push(line);
+        };
+        posn_strs.push("".to_string());
+        let posn_str: &str = &posn_strs.join("\n");
+        let posn: Posn = match FromStr::from_str(posn_str) {
+            Ok(p) => p,
+            Err(_) => report_fail!("bad position description:\n{}", posn_str)
+        };
+        if posn != *cpu_posn {
+            report_fail!("position mismatch")
+        };
+        let req = self.server.get_nonempty_line();
+        let req_words: Vec<&str> = req.split(" ").collect();
+        if req_words.len() != 3 || req_words[0] != "?" {
+            report_fail!("bad request")
+        }
+        self.server.send(&format!("{}", cpu_move));
+    }
+
 }

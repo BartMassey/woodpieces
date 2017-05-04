@@ -38,5 +38,5 @@ pub trait Player {
 
     /// Send a move to an external player. By default, this
     /// does nothing.
-    fn report_move(&mut self, _: Move) {}
+    fn report_move(&mut self, _: &Posn, _: Move) {}
 }

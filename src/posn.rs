@@ -188,6 +188,7 @@ pub const GAME_LENGTH: usize = 40;
 pub type Board = [[Square; NCOLS]; NROWS];
 
 /// Position.
+#[derive(PartialEq, Eq)]
 pub struct Posn {
     pub board: Board,
     /// Move (not ply) counting from 1.
