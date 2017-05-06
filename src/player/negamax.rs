@@ -8,21 +8,26 @@ use player::*;
 use eval::*;
 use randint::*;
 
+use std::cmp::*;
+
 /// Negamax player state.
 pub struct NegamaxPlayer {
     /// RNG for picking a random best move.
     rng: Box<Rng>,
     /// Search depth.
-    search_depth: usize
+    search_depth: usize,
+    /// Use alpha-beta pruning.
+    ab: bool
 }
 
 impl NegamaxPlayer {
     
     /// Create a new negamax player.
-    pub fn new(search_depth: usize) -> Self {
+    pub fn new(search_depth: usize, ab: bool) -> Self {
         NegamaxPlayer {
             rng: Box::new(thread_rng()),
-            search_depth: search_depth
+            search_depth: search_depth,
+            ab: ab
         }
     }
 }
@@ -47,7 +52,12 @@ impl Player for NegamaxPlayer {
             let (posn_value, undo) = posn.make_move(m);
             let move_value = match posn_value {
                 Playing(_) => {
-                    posn.negamax(self.search_depth).negate()
+                    if self.ab {
+                        let ab = Some((Loss, best_value.negate()));
+                        posn.negamax(self.search_depth, ab).negate()
+                    } else {
+                        posn.negamax(self.search_depth, None).negate()
+                    }
                 },
                 v => v
             };
@@ -78,7 +88,8 @@ impl Posn {
 
     /// Return the negamax value of the given position,
     /// pruned at the given depth.
-    fn negamax(&mut self, depth: usize) -> PosnValue {
+    fn negamax(&mut self, depth: usize,
+               ab0: Option<(PosnValue, PosnValue)>) -> PosnValue {
         // Depth prune.
         if depth == 0 {
             return self.posn_value
@@ -103,7 +114,18 @@ impl Posn {
                     break;
                 },
                 Playing(_) => {
-                    move_value = self.negamax(depth - 1).negate();
+                    if let Some((alpha0, beta0)) = ab0 {
+                        let beta = max(alpha0, best_value).negate();
+                        let alpha = beta0.negate();
+                        let ab = Some((alpha, beta));
+                        move_value = self.negamax(depth - 1, ab).negate();
+                        if move_value >= beta0 {
+                            self.unmake_move(m, undo);
+                            return move_value;
+                        }
+                    } else {
+                        move_value = self.negamax(depth - 1, None).negate();
+                    }
                 },
                 _ => ()
             };

@@ -104,26 +104,34 @@ fn select_player(opts: &Options, args: &Matches,
         None => usage(opts)
     };
     let desc: Vec<&str> = name.split(":").collect();
+    let get_depth = || {
+        if desc.len() > 2 {
+            usage(opts)
+        };
+        let depth = if desc.len() == 2 {
+            match desc[1].parse::<usize>() {
+                Ok(n) => n,
+                Err(_) => usage(opts)
+            }
+        } else {
+            4
+        };
+        if depth == 0 {
+            writeln!(stderr(), "depth must be positive").unwrap();
+            usage(opts)
+        };
+        depth
+    };
     match desc[0] {
         "random" => { Box::new(RandomPlayer::new()) },
-        "heuristic" => { Box::new(NegamaxPlayer::new(1)) },
+        "heuristic" => { Box::new(NegamaxPlayer::new(1, false)) },
         "negamax" => {
-            if desc.len() > 2 {
-                usage(opts)
-            };
-            let depth = if desc.len() == 2 {
-                match desc[1].parse::<usize>() {
-                    Ok(n) => n,
-                    Err(_) => usage(opts)
-                }
-            } else {
-                4
-            };
-            if depth == 0 {
-                writeln!(stderr(), "depth must be positive").unwrap();
-                usage(opts)
-            }
-            Box::new(NegamaxPlayer::new(depth - 1))
+            let depth = get_depth();
+            Box::new(NegamaxPlayer::new(depth - 1, false))
+        },
+        "ab" => {
+            let depth = get_depth();
+            Box::new(NegamaxPlayer::new(depth - 1, true))
         },
         "offer" => {
             if desc.len() != 2 {
@@ -173,7 +181,10 @@ fn usage(opts: &Options) -> ! {
     write!(stderr(), "\nAvailable Players:\n    \
                       random\n    \
                       heuristic\n    \
-                      negamax:<depth>\n").unwrap();
+                      negamax:<depth>\n    \
+                      ab:<depth>\n    \
+                      offer:<password>\n    \
+                      accept:<password>:<game-id>\n").unwrap();
     exit(1);
 }
 
