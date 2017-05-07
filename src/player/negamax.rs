@@ -57,22 +57,22 @@ impl Player for NegamaxPlayer {
             let move_value = match posn_value {
                 Playing(_) => {
                     if self.ab {
-                        let ab = Some((Loss, best_value.negate()));
+                        let beta = best_value.negate();
+                        let ab = Some((Loss, beta));
                         let result =
                             posn.negamax(self.search_depth, ab).negate();
+                        if result >= beta {
+                            posn.unmake_move(m, undo);
+                            continue;
+                        };
                         if unsafe { CHECK_AB } {
                             let true_result =
                                 posn.negamax(self.search_depth, None).negate();
-                            if true_result > result {
+                            if true_result != result {
                                 panic!("check-ab: window (-, {}) \
                                         ab {} != true {}",
-                                       best_value.negate(),
-                                       result, true_result);
+                                       beta, result, true_result);
                             }
-                        };
-                        if result >= best_value.negate() {
-                            posn.unmake_move(m, undo);
-                            continue;
                         };
                         result
                     } else {
@@ -122,9 +122,8 @@ impl Posn {
         if nmoves == 0 {
             return Loss
         };
-        // Select a move based on negamax value.
+        // Find a best value.
         let mut best_value = Loss;
-        // Find a best move.
         for m in moves {
             let (mut move_value, undo) = self.make_move(m);
             match move_value {
@@ -135,13 +134,16 @@ impl Posn {
                 },
                 Playing(_) => {
                     if let Some((alpha0, beta0)) = ab0 {
-                        let beta = max(alpha0, best_value).negate();
-                        let alpha = beta0.negate();
-                        let ab = Some((alpha, beta));
-                        move_value = self.negamax(depth - 1, ab).negate();
-                        if move_value >= beta0 {
+                        let alpha = max(beta0, best_value).negate();
+                        let beta = alpha0.negate();
+                        move_value =
+                            self.negamax(depth - 1,
+                                         Some((alpha, beta)))
+                            .negate();
+                        best_value = max(best_value, move_value);
+                        if best_value >= beta {
                             self.unmake_move(m, undo);
-                            return move_value;
+                            break;
                         }
                     } else {
                         move_value = self.negamax(depth - 1, None).negate();
