@@ -6,20 +6,16 @@
 use posn::*;
 use player::*;
 use eval::*;
-use randint::*;
+use myrng::*;
 
-/// The random player caches its RNG for efficiency.
-pub struct RandomPlayer {
-    rng: Box<Rng>
-}
+/// The random player has no state.
+pub struct RandomPlayer {}
 
 impl RandomPlayer {
     
     /// Create a new random player.
     pub fn new() -> Self {
-        RandomPlayer {
-            rng: Box::new(thread_rng())
-        }
+        RandomPlayer {}
     }
 }
         
@@ -34,7 +30,7 @@ impl Player for RandomPlayer {
             return GameOver(Loss)
         };
         // Select a random move.
-        let move_number = self.rng.randint(nmoves);
+        let move_number = randint(nmoves);
         let chosen_move = moves[move_number];
         // Report.
         NextMove(chosen_move, None)

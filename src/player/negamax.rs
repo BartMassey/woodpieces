@@ -6,7 +6,7 @@
 use posn::*;
 use player::*;
 use eval::*;
-use randint::*;
+use myrng::*;
 
 use std::cmp::*;
 
@@ -16,8 +16,6 @@ pub static mut CHECK_AB: bool = false;
 
 /// Negamax player state.
 pub struct NegamaxPlayer {
-    /// RNG for picking a random best move.
-    rng: Box<Rng>,
     /// Search depth.
     search_depth: usize,
     /// Use alpha-beta pruning.
@@ -29,7 +27,6 @@ impl NegamaxPlayer {
     /// Create a new negamax player.
     pub fn new(search_depth: usize, ab: bool) -> Self {
         NegamaxPlayer {
-            rng: Box::new(thread_rng()),
             search_depth: search_depth,
             ab: ab
         }
@@ -88,7 +85,7 @@ impl Player for NegamaxPlayer {
             };
             if !save_move && move_value == best_value {
                 nbest += 1;
-                save_move = self.rng.randint(nbest) == 0;
+                save_move = randint(nbest) == 0;
             };
             if save_move {
                 best_move = Some(m);
@@ -117,13 +114,16 @@ impl Posn {
         // Find a best move. XXX Duplicate code copy-pasted
         // from above. Should fix.
         // Generate the moves, losing if there aren't any.
-        let moves = self.movegen();
+        let mut moves = self.movegen();
         let nmoves = moves.len();
         if nmoves == 0 {
             return Loss
         };
         // Find a best value.
         let mut best_value = Loss;
+        if let Some(_) = ab0 {
+            shuffle(&mut moves);
+        };
         for m in moves {
             let (mut move_value, undo) = self.make_move(m);
             match move_value {
