@@ -190,6 +190,8 @@ fn usage(opts: &Options) -> ! {
 
 /// Process command-line arguments and proceed as instructed.
 fn main() {
+    // Set up the RNG.
+    myrng::seed();
     // Parse arguments.
     let args: Vec<String> = env::args().collect();
     let mut opts = Options::new();
