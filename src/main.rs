@@ -196,10 +196,9 @@ fn main() {
     opts.optflag("", "posn", "read initial position from stdin");
     opts.optflag("", "quiet", "do not display game progress");
     opts.optflag("", "genmoves", "generate moves for position and exit");
-    opts.optflag("", "check-eval", "check incremental eval \
-                                    against full");
-    opts.optflag("", "check-ab", "check ab-pruned search \
-                                  against full");
+    opts.optflag("", "check-eval", "check incremental eval against full");
+    opts.optflag("", "check-ab", "check ab-pruned search against full");
+    opts.optflag("", "shuffle", "shuffle moves in ab");
     opts.optopt("", "white", "white player", "PLAYER");
     opts.optopt("", "black", "black player", "PLAYER");
     let matches = match opts.parse(&args[1..]) {
@@ -223,6 +222,11 @@ fn main() {
     // Turn on checking of ab when asked for.
     if matches.opt_present("check-ab") {
         unsafe { CHECK_AB = true };
+    };
+
+    // Turn off move shuffling in ab when asked for.
+    if matches.opt_present("shuffle") {
+        unsafe { SHUFFLE_MOVES = true };
     };
 
     // Get initial position.

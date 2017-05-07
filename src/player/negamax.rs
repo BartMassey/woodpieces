@@ -14,6 +14,9 @@ use std::cmp::*;
 // at each search step.
 pub static mut CHECK_AB: bool = false;
 
+// If true, shuffle the move list in negamax;
+pub static mut SHUFFLE_MOVES: bool = false;
+
 /// Negamax player state.
 pub struct NegamaxPlayer {
     /// Search depth.
@@ -121,8 +124,10 @@ impl Posn {
         };
         // Find a best value.
         let mut best_value = Loss;
-        if let Some(_) = ab0 {
-            shuffle(&mut moves);
+        if unsafe{SHUFFLE_MOVES} {
+            if let Some(_) = ab0 {
+                shuffle(&mut moves)
+            }
         };
         for m in moves {
             let (mut move_value, undo) = self.make_move(m);
