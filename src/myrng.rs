@@ -11,13 +11,13 @@ extern crate rand;
 
 static mut STATE: u64 = 0x123456789abcdef0u64;
 
-/// Produce a pseudo-random integer.
+/// Produce a 48-bit pseudo-random integer.
 fn random() -> u64 {
     unsafe {
         let tmp =
           STATE.wrapping_mul(2862933555777941757u64) + 3037000493u64;
         STATE = tmp;
-        tmp
+        tmp >> 16
     }
 }
 
@@ -34,14 +34,14 @@ pub fn seed() {
 }
 
 /// Return a random number in the range [0..bound).
-/// Bound should be small (less than 32 bits).
+/// Bound should be small (less than 16 bits).
 pub fn randint(bound: usize) -> usize {
     self::random() as usize % bound
 }
 
 /// Shuffle the given vector. We do it faster than the
 /// "good" one using standard Fisher-Yates.  Vec should be
-/// small (less than 16 bits length).
+/// smallish (less than 16 bits length).
 pub fn shuffle<T: Copy>(vec: &mut Vec<T>) {
     let nvec = vec.len();
     for i in 0..nvec - 1 {
