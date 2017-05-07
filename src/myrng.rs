@@ -1,15 +1,15 @@
 // Wooden Pieces
 // Copyright © 2017 Bart Massey
 
-//! Global random numbers. XXX Not thread-safe.
+//! Global random numbers. XXX Fast, not crypto-secure.
 
 extern crate rand;
-use self::rand::{Rng, thread_rng};
+use self::rand::{Rng, weak_rng};
 use self::rand::distributions::*;
 
 use std::cell::RefCell;
 
-thread_local!(static RNG: RefCell<Box<Rng>> = RefCell::new(Box::new(thread_rng())));
+thread_local!(static RNG: RefCell<Box<Rng>> = RefCell::new(Box::new(weak_rng())));
 
 pub fn randint(bound: usize) -> usize {
     RNG.with(|r| {
