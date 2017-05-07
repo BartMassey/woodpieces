@@ -90,6 +90,66 @@ fn play_game(posn: &mut Posn, white: &mut Box<Player>, black: &mut Box<Player>)
     }
 }
 
+/// Construct a player for the given color with the given description.
+fn get_player(name: &str, color: Color) -> Option<Box<Player>> {
+    let desc: Vec<&str> = name.split(":").collect();
+    let get_depth = || {
+        if desc.len() > 2 {
+            return None
+        };
+        let depth = if desc.len() == 2 {
+            match desc[1].parse::<usize>() {
+                Ok(n) => n,
+                Err(_) => return None
+            }
+        } else {
+            4
+        };
+        if depth == 0 {
+            writeln!(stderr(), "depth must be positive").unwrap();
+            return None
+        };
+        Some(depth)
+    };
+    match desc[0] {
+        "random" => { Some(Box::new(RandomPlayer::new())) },
+        "heuristic" => { Some(Box::new(NegamaxPlayer::new(1, false))) },
+        "negamax" => {
+            if let Some(depth) = get_depth() {
+                Some(Box::new(NegamaxPlayer::new(depth - 1, false)))
+            } else {
+                None
+            }
+        },
+        "ab" => {
+            if let Some(depth) = get_depth() {
+                Some(Box::new(NegamaxPlayer::new(depth - 1, true)))
+            } else {
+                None
+            }
+        },
+        "offer" => {
+            if desc.len() != 2 {
+                return None
+            };
+            Some(Box::new(IMCSPlayer::offer(
+                "woodpieces", desc[1],
+                "imcs.svcs.cs.pdx.edu", "3589",
+                color.opponent())))
+        },
+        "accept" => {
+            if desc.len() != 3 {
+                return None
+            };
+            Some(Box::new(IMCSPlayer::accept(
+                "woodpieces", desc[1],
+                "imcs.svcs.cs.pdx.edu", "3589",
+                color.opponent(), desc[2])))
+        },
+        _ => None
+    }
+}
+
 /// Dig the given color's player type out of the arguments
 /// and construct the player.
 fn select_player(opts: &Options, args: &Matches,
@@ -103,55 +163,9 @@ fn select_player(opts: &Options, args: &Matches,
         Some(s) => s,
         None => usage(opts)
     };
-    let desc: Vec<&str> = name.split(":").collect();
-    let get_depth = || {
-        if desc.len() > 2 {
-            usage(opts)
-        };
-        let depth = if desc.len() == 2 {
-            match desc[1].parse::<usize>() {
-                Ok(n) => n,
-                Err(_) => usage(opts)
-            }
-        } else {
-            4
-        };
-        if depth == 0 {
-            writeln!(stderr(), "depth must be positive").unwrap();
-            usage(opts)
-        };
-        depth
-    };
-    match desc[0] {
-        "random" => { Box::new(RandomPlayer::new()) },
-        "heuristic" => { Box::new(NegamaxPlayer::new(1, false)) },
-        "negamax" => {
-            let depth = get_depth();
-            Box::new(NegamaxPlayer::new(depth - 1, false))
-        },
-        "ab" => {
-            let depth = get_depth();
-            Box::new(NegamaxPlayer::new(depth - 1, true))
-        },
-        "offer" => {
-            if desc.len() != 2 {
-                usage(opts)
-            };
-            Box::new(IMCSPlayer::offer(
-                "woodpieces", desc[1],
-                "imcs.svcs.cs.pdx.edu", "3589",
-                color.opponent()))
-        },
-        "accept" => {
-            if desc.len() != 3 {
-                usage(opts)
-            };
-            Box::new(IMCSPlayer::accept(
-                "woodpieces", desc[1],
-                "imcs.svcs.cs.pdx.edu", "3589",
-                color.opponent(), desc[2]))
-        },
-        _ => usage(opts)
+    match get_player(&name, color) {
+        Some(p) => p,
+        None => usage(opts)
     }
 }
 
@@ -175,6 +189,30 @@ fn run_genmoves(posn: &mut Posn) {
     };
 }
 
+fn run_analyze(posn: &mut Posn, opts: &Options, player_str: &str) {
+    let mut player =
+        match get_player(player_str, posn.on_move.opponent()) {
+            Some(p) => p,
+            None => usage(&opts)
+        };
+    let mut results = Vec::new();
+    let moves = posn.movegen();
+    for m in moves {
+        let (_, undo) = posn.make_move(m);
+        let value = match player.select_move(posn) {
+            NextMove(_, Some(v)) => v,
+            GameOver(v) => v,
+            _ => panic!("player did not evaluate move"),
+        };
+        posn.unmake_move(m, undo);
+        results.push((value, m));
+    };
+    results.sort();
+    for (v, m) in results {
+        println!("{} ({})", m, v.negate());
+    };
+}
+
 fn usage(opts: &Options) -> ! {
     let brief = format!("woodpieces: usage: woodpieces [options]");
     write!(stderr(), "{}", opts.usage(&brief)).unwrap();
@@ -195,14 +233,17 @@ fn main() {
     // Parse arguments.
     let args: Vec<String> = env::args().collect();
     let mut opts = Options::new();
-    opts.optflag("", "posn", "read initial position from stdin");
+    opts.optopt("", "white", "white player", "PLAYER");
+    opts.optopt("", "black", "black player", "PLAYER");
+    opts.optopt("", "analyze",
+                "generate moves and analysis for position and exit",
+                "PLAYER");
     opts.optflag("", "quiet", "do not display game progress");
+    opts.optflag("", "posn", "read initial position from stdin");
     opts.optflag("", "genmoves", "generate moves for position and exit");
     opts.optflag("", "check-eval", "check incremental eval against full");
     opts.optflag("", "check-ab", "check ab-pruned search against full");
     opts.optflag("", "shuffle", "shuffle moves in ab");
-    opts.optopt("", "white", "white player", "PLAYER");
-    opts.optopt("", "black", "black player", "PLAYER");
     let matches = match opts.parse(&args[1..]) {
         Ok(m) => m,
         Err(f) => {
@@ -239,7 +280,13 @@ fn main() {
         Posn::initial()
     };
 
-    // Just test the move generator.
+    // Analyze a position.
+    if let Some(player_str) = matches.opt_str("analyze") {
+        run_analyze(&mut posn, &opts, &player_str);
+        return;
+    }
+
+    // Test the move generator.
     if matches.opt_present("genmoves") {
         run_genmoves(&mut posn);
         return;
