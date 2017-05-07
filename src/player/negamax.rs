@@ -61,14 +61,11 @@ impl Player for NegamaxPlayer {
                         let ab = Some((Loss, beta));
                         let result =
                             posn.negamax(self.search_depth, ab).negate();
-                        if result >= beta {
-                            posn.unmake_move(m, undo);
-                            continue;
-                        };
                         if unsafe { CHECK_AB } {
                             let true_result =
                                 posn.negamax(self.search_depth, None).negate();
-                            if true_result != result {
+                            if (result < beta && true_result != result) ||
+                               (result >= beta && true_result < result) {
                                 panic!("check-ab: window (-, {}) \
                                         ab {} != true {}",
                                        beta, result, true_result);
@@ -81,15 +78,16 @@ impl Player for NegamaxPlayer {
                 },
                 v => v
             };
-            let mut save_move = best_move == None;
-            if !save_move && move_value > best_value {
-                nbest = 1;
-                save_move = true;
-            };
-            if !save_move && move_value == best_value {
-                nbest += 1;
-                save_move = randint(nbest) == 0;
-            };
+            let save_move =
+                if best_move == None || move_value > best_value {
+                    nbest = 1;
+                    true
+                } else if move_value == best_value {
+                    nbest += 1;
+                    randint(nbest) == 0
+                } else {
+                    false
+                };
             if save_move {
                 best_move = Some(m);
                 best_value = move_value;
