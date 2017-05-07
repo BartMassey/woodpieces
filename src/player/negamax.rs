@@ -10,6 +10,10 @@ use randint::*;
 
 use std::cmp::*;
 
+// If true, ensure that ab-pruned result is same as unpruned
+// at each search step.
+pub static mut CHECK_AB: bool = false;
+
 /// Negamax player state.
 pub struct NegamaxPlayer {
     /// RNG for picking a random best move.
@@ -54,7 +58,23 @@ impl Player for NegamaxPlayer {
                 Playing(_) => {
                     if self.ab {
                         let ab = Some((Loss, best_value.negate()));
-                        posn.negamax(self.search_depth, ab).negate()
+                        let result =
+                            posn.negamax(self.search_depth, ab).negate();
+                        if unsafe { CHECK_AB } {
+                            let true_result =
+                                posn.negamax(self.search_depth, None).negate();
+                            if true_result > result {
+                                panic!("check-ab: window (-, {}) \
+                                        ab {} != true {}",
+                                       best_value.negate(),
+                                       result, true_result);
+                            }
+                        };
+                        if result >= best_value.negate() {
+                            posn.unmake_move(m, undo);
+                            continue;
+                        };
+                        result
                     } else {
                         posn.negamax(self.search_depth, None).negate()
                     }

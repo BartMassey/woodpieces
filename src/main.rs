@@ -198,6 +198,8 @@ fn main() {
     opts.optflag("", "genmoves", "generate moves for position and exit");
     opts.optflag("", "check-eval", "check incremental eval \
                                     against full");
+    opts.optflag("", "check-ab", "check ab-pruned search \
+                                  against full");
     opts.optopt("", "white", "white player", "PLAYER");
     opts.optopt("", "black", "black player", "PLAYER");
     let matches = match opts.parse(&args[1..]) {
@@ -216,6 +218,11 @@ fn main() {
     // Turn on checking of incremental eval when asked for.
     if matches.opt_present("check-eval") {
         unsafe { CHECK_INCREMENTAL_EVAL = true };
+    };
+
+    // Turn on checking of ab when asked for.
+    if matches.opt_present("check-ab") {
+        unsafe { CHECK_AB = true };
     };
 
     // Get initial position.
