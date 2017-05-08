@@ -198,16 +198,20 @@ fn run_analyze(posn: &mut Posn, opts: &Options, player_str: &str) {
     let mut results = Vec::new();
     let moves = posn.movegen();
     for m in moves {
-        let (_, undo) = posn.make_move(m);
-        let value = match player.select_move(posn) {
-            NextMove(_, Some(v)) => v,
-            GameOver(v) => v,
-            _ => panic!("player did not evaluate move"),
+        let (posn_value, undo) = posn.make_move(m);
+        let value = match posn_value {
+            Playing(_) => match player.select_move(posn) {
+                NextMove(_, Some(v)) => v,
+                GameOver(v) => v,
+                _ => panic!("player did not evaluate move"),
+            },
+            final_value => final_value.negate()
         };
         posn.unmake_move(m, undo);
         results.push((value, m));
     };
     results.sort();
+    print!("{}", posn);
     for (v, m) in results {
         println!("{} ({})", m, v.negate());
     };

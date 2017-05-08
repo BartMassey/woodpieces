@@ -39,6 +39,7 @@ impl NegamaxPlayer {
 impl Player for NegamaxPlayer {
 
     // Select a move based on negamax value at target depth.
+    // Expects to be called in an ongoing position.
     fn select_move(&mut self, posn: &mut Posn) -> MoveResult {
         // Generate the moves, losing if there aren't any.
         let moves = posn.movegen();
@@ -51,46 +52,53 @@ impl Player for NegamaxPlayer {
         let mut best_value = Loss;
         // Count for reservoir sampling.
         let mut nbest = 1;
+        // As alpha increases, pruning improves.
+        let mut alpha = Loss;
         // Find a best move.
         for m in moves {
             let (posn_value, undo) = posn.make_move(m);
-            let move_value = match posn_value {
-                Playing(_) => {
-                    if self.ab {
-                        let beta = best_value.negate();
-                        let ab = Some((Loss, beta));
-                        let result =
-                            posn.negamax(self.search_depth, ab).negate();
-                        if unsafe { CHECK_AB } {
-                            let true_result =
-                                posn.negamax(self.search_depth, None).negate();
-                            if (result < beta && true_result != result) ||
-                               (result >= beta && true_result < result) {
-                                panic!("check-ab: window (-, {}) \
-                                        ab {} != true {}",
-                                       beta, result, true_result);
-                            }
-                        };
-                        result
-                    } else {
-                        posn.negamax(self.search_depth, None).negate()
+            let eval = if self.ab {
+                let v = match posn_value {
+                    Playing(_) => {
+                        let ab = Some((alpha, Win));
+                        posn.negamax(self.search_depth, ab).negate()
+                    },
+                    final_value => final_value
+                };
+                if unsafe{CHECK_AB} {
+                    if let Playing(_) = posn_value {
+                        let true_result =
+                            posn.negamax(self.search_depth, None).negate();
+                        let ab = Some((Loss, Win));
+                        let vab = posn.negamax(self.search_depth, ab).negate();
+                        if true_result != vab {
+                            panic!("check-ab: vab {} != true {}",
+                                   vab, true_result);
+                        }
                     }
-                },
-                v => v
+                };
+                alpha = max(alpha, v);
+                v
+            } else {
+                match posn_value {
+                    Playing(_) =>
+                        posn.negamax(self.search_depth, None).negate(),
+                    final_value => final_value
+                }
             };
             let save_move =
-                if best_move == None || move_value > best_value {
+                if best_move == None || eval > best_value {
                     nbest = 1;
                     true
-                } else if move_value == best_value {
+                } else if eval == best_value {
                     nbest += 1;
                     randint(nbest) == 0
                 } else {
                     false
                 };
+            best_value = max(best_value, eval);
             if save_move {
                 best_move = Some(m);
-                best_value = move_value;
             };
             posn.unmake_move(m, undo);
         };
@@ -127,35 +135,40 @@ impl Posn {
                 shuffle(&mut moves)
             }
         };
+        // Total cheese for alpha.
+        let mut alpha = match ab0 {
+            Some((alpha0, _)) => alpha0,
+            None => Loss
+        };
+        // The actual search.
         for m in moves {
-            let (mut move_value, undo) = self.make_move(m);
-            match move_value {
-                Win => {
-                    best_value = Win;
+            let (posn_value, undo) = self.make_move(m);
+            let eval = if let Some((_, beta0)) = ab0 {
+                let v = match posn_value {
+                    Playing(_) => 
+                        self.negamax(depth - 1,
+                                     Some((beta0.negate(), alpha.negate())))
+                        .negate(),
+                    final_value => final_value
+                };
+                alpha = max(alpha, v);
+                if v >= beta0 {
                     self.unmake_move(m, undo);
-                    break;
-                },
-                Playing(_) => {
-                    if let Some((alpha0, beta0)) = ab0 {
-                        let alpha = max(beta0, best_value).negate();
-                        let beta = alpha0.negate();
-                        move_value =
-                            self.negamax(depth - 1,
-                                         Some((alpha, beta)))
-                            .negate();
-                        best_value = max(best_value, move_value);
-                        if best_value >= beta {
-                            self.unmake_move(m, undo);
-                            break;
-                        }
-                    } else {
-                        move_value = self.negamax(depth - 1, None).negate();
-                    }
-                },
-                _ => ()
+                    return v;
+                };
+                v
+            } else {
+                match posn_value {
+                    Win => {
+                        self.unmake_move(m, undo);
+                        return Win;
+                    },
+                    Playing(_) => self.negamax(depth - 1, None).negate(),
+                    final_value => final_value
+                }
             };
-            if move_value > best_value {
-                best_value = move_value;
+            if eval > best_value {
+                best_value = eval;
             };
             self.unmake_move(m, undo);
         };
