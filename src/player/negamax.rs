@@ -34,6 +34,70 @@ impl NegamaxPlayer {
             ab: ab
         }
     }
+
+    /// Return the negamax value of the given position,
+    /// pruned at the given depth.
+    fn negamax(&self, posn: &mut Posn, depth: usize,
+               ab0: Option<(PosnValue, PosnValue)>) -> PosnValue {
+        // Depth prune.
+        if depth == 0 {
+            return posn.posn_value
+        };
+        // Find a best move. XXX Duplicate code copy-pasted
+        // from above. Should fix.
+        // Generate the moves, losing if there aren't any.
+        let mut moves = posn.movegen();
+        let nmoves = moves.len();
+        if nmoves == 0 {
+            return Loss
+        };
+        // Find a best value.
+        let mut best_value = Loss;
+        if unsafe{SHUFFLE_MOVES} {
+            if let Some(_) = ab0 {
+                shuffle(&mut moves)
+            }
+        };
+        // Total cheese for alpha.
+        let mut alpha = match ab0 {
+            Some((alpha0, _)) => alpha0,
+            None => Loss
+        };
+        // The actual search.
+        for m in moves {
+            let (posn_value, undo) = posn.make_move(m);
+            let eval = if let Some((_, beta0)) = ab0 {
+                let v = match posn_value {
+                    Playing(_) => 
+                        self.negamax(posn, depth - 1,
+                                     Some((beta0.negate(), alpha.negate())))
+                        .negate(),
+                    final_value => final_value
+                };
+                alpha = max(alpha, v);
+                if v >= beta0 {
+                    posn.unmake_move(m, undo);
+                    return v;
+                };
+                v
+            } else {
+                match posn_value {
+                    Win => {
+                        posn.unmake_move(m, undo);
+                        return Win;
+                    },
+                    Playing(_) => self.negamax(posn, depth - 1, None).negate(),
+                    final_value => final_value
+                }
+            };
+            if eval > best_value {
+                best_value = eval;
+            };
+            posn.unmake_move(m, undo);
+        };
+        // Report.
+        best_value
+    }
 }
         
 impl Player for NegamaxPlayer {
@@ -61,16 +125,18 @@ impl Player for NegamaxPlayer {
                 let v = match posn_value {
                     Playing(_) => {
                         let ab = Some((alpha, Win));
-                        posn.negamax(self.search_depth, ab).negate()
+                        self.negamax(posn, self.search_depth, ab).negate()
                     },
                     final_value => final_value
                 };
                 if unsafe{CHECK_AB} {
                     if let Playing(_) = posn_value {
                         let true_result =
-                            posn.negamax(self.search_depth, None).negate();
+                            self.negamax(posn, self.search_depth, None)
+                            .negate();
                         let ab = Some((Loss, Win));
-                        let vab = posn.negamax(self.search_depth, ab).negate();
+                        let vab = self.negamax(posn, self.search_depth, ab)
+                            .negate();
                         if true_result != vab {
                             panic!("check-ab: vab {} != true {}",
                                    vab, true_result);
@@ -82,7 +148,7 @@ impl Player for NegamaxPlayer {
             } else {
                 match posn_value {
                     Playing(_) =>
-                        posn.negamax(self.search_depth, None).negate(),
+                        self.negamax(posn, self.search_depth, None).negate(),
                     final_value => final_value
                 }
             };
@@ -108,71 +174,5 @@ impl Player for NegamaxPlayer {
             None => panic!("failed to choose a move")
         }
     }
-}
 
-impl Posn {
-
-    /// Return the negamax value of the given position,
-    /// pruned at the given depth.
-    fn negamax(&mut self, depth: usize,
-               ab0: Option<(PosnValue, PosnValue)>) -> PosnValue {
-        // Depth prune.
-        if depth == 0 {
-            return self.posn_value
-        };
-        // Find a best move. XXX Duplicate code copy-pasted
-        // from above. Should fix.
-        // Generate the moves, losing if there aren't any.
-        let mut moves = self.movegen();
-        let nmoves = moves.len();
-        if nmoves == 0 {
-            return Loss
-        };
-        // Find a best value.
-        let mut best_value = Loss;
-        if unsafe{SHUFFLE_MOVES} {
-            if let Some(_) = ab0 {
-                shuffle(&mut moves)
-            }
-        };
-        // Total cheese for alpha.
-        let mut alpha = match ab0 {
-            Some((alpha0, _)) => alpha0,
-            None => Loss
-        };
-        // The actual search.
-        for m in moves {
-            let (posn_value, undo) = self.make_move(m);
-            let eval = if let Some((_, beta0)) = ab0 {
-                let v = match posn_value {
-                    Playing(_) => 
-                        self.negamax(depth - 1,
-                                     Some((beta0.negate(), alpha.negate())))
-                        .negate(),
-                    final_value => final_value
-                };
-                alpha = max(alpha, v);
-                if v >= beta0 {
-                    self.unmake_move(m, undo);
-                    return v;
-                };
-                v
-            } else {
-                match posn_value {
-                    Win => {
-                        self.unmake_move(m, undo);
-                        return Win;
-                    },
-                    Playing(_) => self.negamax(depth - 1, None).negate(),
-                    final_value => final_value
-                }
-            };
-            if eval > best_value {
-                best_value = eval;
-            };
-            self.unmake_move(m, undo);
-        };
-        // Report.
-        best_value
-    }
 }
