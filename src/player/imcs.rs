@@ -144,7 +144,7 @@ impl IMCSPlayer {
         let mut server = Connection::connect(username, password, host, port);
         server.send(&format!("accept {}", game_id));
         let _ = server.expect(start_code(color))
-            .expect("accepted wrong color");
+            .expect("accept failed");
         IMCSPlayer {
             server: server,
             color: color

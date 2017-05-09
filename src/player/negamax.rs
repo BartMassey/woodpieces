@@ -7,7 +7,7 @@ use posn::*;
 use player::*;
 use moves::*;
 use eval::*;
-use myrng::*;
+use myrng;
 
 use std::cmp::*;
 
@@ -94,13 +94,13 @@ impl NegamaxPlayer {
         let mut best_value = Loss;
         let mut best_move = None;
         if top_level || (unsafe{SHUFFLE_MOVES} && self.ab) {
-            shuffle(&mut moves)
+            myrng::shuffle(&mut moves);
         };
         // The actual search.
         for m in moves {
             let (posn_value, undo) = posn.make_move(m);
             let v = match posn_value {
-                Playing(_) => 
+                Playing(_) =>
                     self.negamax(posn, depth - 1,
                                  (beta.negate(), alpha.negate()))
                     .expect_value()
@@ -109,14 +109,14 @@ impl NegamaxPlayer {
             };
             posn.unmake_move(m, undo);
             alpha = max(alpha, v);
-            if v >= best_value {
+            if best_value == Loss || v > best_value {
                 best_value = v;
                 if top_level {
                     best_move = Some(m);
                 };
-                if v == Win || (self.ab && v >= beta) {
-                    break;
-                };
+            };
+            if best_value == Win || (self.ab && alpha >= beta) {
+                break;
             };
         };
         // Check ab if required.

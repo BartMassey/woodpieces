@@ -51,3 +51,15 @@ pub fn shuffle<T: Copy>(vec: &mut Vec<T>) {
         vec[j] = tmp;
     }
 }
+
+#[test]
+fn shuffle_test() {
+    let mut ints = Vec::new();
+    for i in 0..100 {
+        ints.push(i as u16);
+    };
+    let mut shuffled = ints.clone();
+    shuffle(&mut shuffled);
+    shuffled.sort();
+    assert!(ints == shuffled);
+}
