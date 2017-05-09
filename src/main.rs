@@ -91,20 +91,18 @@ fn play_game(posn: &mut Posn, white: &mut Box<Player>, black: &mut Box<Player>)
 }
 
 /// Construct a player for the given color with the given description.
-fn get_player(name: &str, color: Color) -> Option<Box<Player>> {
+/// XXX If the analyzer, adjust the depth.
+fn get_player(name: &str, color: Color, analyze: bool) -> Option<Box<Player>> {
     let desc: Vec<&str> = name.split(":").collect();
     let get_depth = || {
-        if desc.len() > 2 {
+        if desc.len() != 2 {
             return None
         };
-        let depth = if desc.len() == 2 {
+        let depth = 
             match desc[1].parse::<usize>() {
-                Ok(n) => n,
+                Ok(n) => if analyze { n - 1 } else { n },
                 Err(_) => return None
-            }
-        } else {
-            4
-        };
+            };
         if depth == 0 {
             writeln!(stderr(), "depth must be positive").unwrap();
             return None
@@ -113,17 +111,17 @@ fn get_player(name: &str, color: Color) -> Option<Box<Player>> {
     };
     match desc[0] {
         "random" => { Some(Box::new(RandomPlayer::new())) },
-        "heuristic" => { Some(Box::new(NegamaxPlayer::new(1, false))) },
+        "heuristic" => { Some(Box::new(NegamaxPlayer::new(1, false, color))) },
         "negamax" => {
             if let Some(depth) = get_depth() {
-                Some(Box::new(NegamaxPlayer::new(depth - 1, false)))
+                Some(Box::new(NegamaxPlayer::new(depth, false, color)))
             } else {
                 None
             }
         },
         "ab" => {
             if let Some(depth) = get_depth() {
-                Some(Box::new(NegamaxPlayer::new(depth - 1, true)))
+                Some(Box::new(NegamaxPlayer::new(depth, true, color)))
             } else {
                 None
             }
@@ -163,7 +161,7 @@ fn select_player(opts: &Options, args: &Matches,
         Some(s) => s,
         None => usage(opts)
     };
-    match get_player(&name, color) {
+    match get_player(&name, color, false) {
         Some(p) => p,
         None => usage(opts)
     }
@@ -191,7 +189,7 @@ fn run_genmoves(posn: &mut Posn) {
 
 fn run_analyze(posn: &mut Posn, opts: &Options, player_str: &str) {
     let mut player =
-        match get_player(player_str, posn.on_move.opponent()) {
+        match get_player(player_str, posn.on_move.opponent(), true) {
             Some(p) => p,
             None => usage(&opts)
         };

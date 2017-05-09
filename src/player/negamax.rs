@@ -23,7 +23,10 @@ pub struct NegamaxPlayer {
     /// Search depth.
     search_depth: usize,
     /// Use alpha-beta pruning.
-    ab: bool
+    ab: bool,
+    /// Ensure select_move() is called only with positions
+    /// of correct color.
+    color: Color
 }
 
 /// Negamax returns a move at top-level and a position value
@@ -52,10 +55,11 @@ impl NegamaxResult {
 impl NegamaxPlayer {
     
     /// Create a new negamax player.
-    pub fn new(search_depth: usize, ab: bool) -> Self {
+    pub fn new(search_depth: usize, ab: bool, color: Color) -> Self {
         NegamaxPlayer {
             search_depth: search_depth,
-            ab: ab
+            ab: ab,
+            color: color
         }
     }
 
@@ -96,27 +100,27 @@ impl NegamaxPlayer {
                 shuffle(&mut moves)
             }
         };
-        // Store a mutable alpha just to match
+        // Store a mutable alpha and a beta just to match
         // existing pseudocode. XXX If not
         // doing ab, this just sits here.
-        let mut alpha = match ab0 {
-            Some((alpha0, _)) => alpha0,
-            None => Loss
+        let (mut alpha, beta) = match ab0 {
+            Some(ab) => ab,
+            None => (Loss, Win)
         };
         // The actual search.
         for m in moves {
             let (posn_value, undo) = posn.make_move(m);
-            let eval = if let Some((_, beta0)) = ab0 {
+            let eval = if self.ab {
                 let v = match posn_value {
                     Playing(_) => 
                         self.negamax(posn, depth - 1,
-                                     Some((beta0.negate(), alpha.negate())))
+                                     Some((beta.negate(), alpha.negate())))
                         .expect_value()
                         .negate(),
                     final_value => final_value
                 };
                 alpha = max(alpha, v);
-                if v >= beta0 {
+                if v >= beta {
                     posn.unmake_move(m, undo);
                     return wrap_mv(m, v);
                 };
@@ -134,7 +138,7 @@ impl NegamaxPlayer {
                     final_value => final_value
                 }
             };
-            if eval > best_value {
+            if eval > best_value || best_value == Loss {
                 best_value = eval;
                 if top_level {
                     best_move = Some(m);
@@ -144,6 +148,7 @@ impl NegamaxPlayer {
         };
         // Report.
         if top_level {
+            assert!(best_move != None);
             NegamaxMove(best_move, best_value)
         } else {
             NegamaxValue(best_value)
@@ -156,23 +161,7 @@ impl Player for NegamaxPlayer {
     // Select a move based on negamax value at target depth.
     // Expects to be called in an ongoing position.
     fn select_move(&mut self, posn: &mut Posn) -> MoveResult {
-//        // Reservoir sampling. Not used right now.
-//        let mut nbest = 1;
-//        let save_move =
-//            if best_move == None || eval > best_value {
-//                nbest = 1;
-//                true
-//            } else if eval == best_value {
-//                nbest += 1;
-//                randint(nbest) == 0
-//            } else {
-//                false
-//            };
-//        best_value = max(best_value, eval);
-//        if save_move {
-//            best_move = Some(m);
-//        };
-//        posn.unmake_move(m, undo);
+        assert!(posn.on_move == self.color);
         let ab =
             if self.ab {
                 Some((Loss, Win))
@@ -180,6 +169,8 @@ impl Player for NegamaxPlayer {
                 None
             };
         match self.negamax(posn, self.search_depth, ab) {
+            NegamaxMove(None, Playing(_)) =>
+                panic!("game over in nonterminal position"),
             NegamaxMove(None, v) => GameOver(v),
             NegamaxMove(Some(m), v) => NextMove(m, Some(v)),
             NegamaxValue(_) => panic!("failed to choose a move")
