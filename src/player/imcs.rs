@@ -67,18 +67,20 @@ impl Connection {
         self.socket.flush().expect("could not flush command");
     }
     
-    fn get_line(&mut self) -> String {
+    fn get_line(&mut self, report: bool) -> String {
         let mut line = String::new();
         let _ = self.reader.read_line(&mut line)
             .expect("could not read line from server");
         let result = line.trim_right();
-        report!("<- {}", result);
+        if report {
+            report!("<- {}", result);
+        }
         result.to_string()
     }
 
-    fn get_nonempty_line(&mut self) -> String {
+    fn get_nonempty_line(&mut self, report: bool) -> String {
         loop {
-            let next_line = self.get_line();
+            let next_line = self.get_line(report);
             if &next_line != "" {
                 return next_line;
             }
@@ -86,7 +88,7 @@ impl Connection {
     }
 
     fn expect(&mut self, expect_code: &str) -> Option<String> {
-        let response = self.get_line();
+        let response = self.get_line(true);
         if &response[3..4] != " " {
             panic!(format!("invalid response: {}", response));
         };
@@ -173,9 +175,10 @@ impl IMCSPlayer {
     fn read_posn(&mut self) -> Posn {
         let mut posn_strs = Vec::new();
         for _ in 0..NROWS + 1 {
-            let line = self.server.get_nonempty_line();
+            let line = self.server.get_nonempty_line(false);
             posn_strs.push(line);
         };
+        let _ = self.server.get_line(false);
         posn_strs.push("".to_string());
         let posn_str: &str = &posn_strs.join("\n");
         match FromStr::from_str(posn_str) {
@@ -190,7 +193,7 @@ impl Player for IMCSPlayer {
     /// Obtain a move from the opponent.
     fn select_move(&mut self, posn: &mut Posn) -> MoveResult {
         assert!(self.color == posn.on_move.opponent());
-        let resp = self.server.get_nonempty_line();
+        let resp = self.server.get_nonempty_line(true);
         let resp_words: Vec<&str> = resp.split(" ").collect();
         let nwords = resp_words.len();
         assert!(nwords > 0);
@@ -241,7 +244,7 @@ impl Player for IMCSPlayer {
         if posn != *cpu_posn {
             report_fail!("position mismatch")
         };
-        let req = self.server.get_nonempty_line();
+        let req = self.server.get_nonempty_line(true);
         let req_words: Vec<&str> = req.split(" ").collect();
         if req_words.len() != 3 || req_words[0] != "?" {
             report_fail!("bad request")
