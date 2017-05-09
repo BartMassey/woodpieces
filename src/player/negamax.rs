@@ -70,13 +70,6 @@ impl NegamaxPlayer {
                -> NegamaxResult {
         // The top level is "special".
         let top_level = self.search_depth == depth;
-        let wrap_mv = |m, v| {
-            if top_level {
-                return NegamaxMove(Some(m), v)
-            } else {
-                return NegamaxValue(v);
-            }
-        };
         // Depth prune.
         if depth == 0 {
             assert!(!top_level);
@@ -109,18 +102,17 @@ impl NegamaxPlayer {
                     .negate(),
                 final_value => final_value
             };
+            posn.unmake_move(m, undo);
             alpha = max(alpha, v);
-            if v == Win || (self.ab && v >= beta) {
-                posn.unmake_move(m, undo);
-                return wrap_mv(m, v);
-            };
             if v > best_value || best_value == Loss {
                 best_value = v;
                 if top_level {
                     best_move = Some(m);
                 };
             };
-            posn.unmake_move(m, undo);
+            if v == Win || (self.ab && v >= beta) {
+                break;
+            };
         };
         // Report.
         if top_level {
