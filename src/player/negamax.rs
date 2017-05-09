@@ -19,6 +19,7 @@ pub static mut CHECK_AB: bool = false;
 pub static mut SHUFFLE_MOVES: bool = false;
 
 /// Negamax player state.
+#[derive(Clone, Copy)]
 pub struct NegamaxPlayer {
     /// Search depth.
     search_depth: usize,
@@ -104,15 +105,36 @@ impl NegamaxPlayer {
             };
             posn.unmake_move(m, undo);
             alpha = max(alpha, v);
-            if v > best_value || best_value == Loss {
+            if v >= best_value {
                 best_value = v;
                 if top_level {
                     best_move = Some(m);
                 };
+                if v == Win || (self.ab && v >= beta) {
+                    break;
+                };
             };
-            if v == Win || (self.ab && v >= beta) {
-                break;
+        };
+        // Check ab if required.
+        if self.ab && unsafe{CHECK_AB} {
+            unsafe{CHECK_AB = false};
+            let mut player = *self;
+            let abv =
+                match player.negamax(posn, depth, (Loss, Win)) {
+                    NegamaxMove(_, v) => v,
+                    NegamaxValue(v) => v
+                };
+            player.ab = false;
+            let nmv =
+                match player.negamax(posn, depth, (Loss, Win)) {
+                    NegamaxMove(_, v) => v,
+                    NegamaxValue(v) => v
+                };
+            if abv != nmv {
+               panic!("check_ab: d {}  abv {}  nmv {}  beta {}\n{}",
+                       depth, abv, nmv, beta, posn);
             };
+            unsafe{CHECK_AB = true};
         };
         // Report.
         if top_level {
