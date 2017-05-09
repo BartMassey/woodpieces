@@ -89,7 +89,7 @@ impl NegamaxPlayer {
         // Find a best move and value.
         let mut best_value = Loss;
         let mut best_move = None;
-        if unsafe{SHUFFLE_MOVES} && self.ab {
+        if top_level || (unsafe{SHUFFLE_MOVES} && self.ab) {
             shuffle(&mut moves)
         };
         // The actual search.
