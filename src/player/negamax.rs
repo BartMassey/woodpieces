@@ -27,7 +27,9 @@ pub struct NegamaxPlayer {
     ab: bool,
     /// Ensure select_move() is called only with positions
     /// of correct color.
-    color: Color
+    color: Color,
+    /// Check ab pruning if requested.
+    check_ab: bool
 }
 
 /// Negamax returns a move at top-level and a position value
@@ -60,7 +62,8 @@ impl NegamaxPlayer {
         NegamaxPlayer {
             search_depth: search_depth,
             ab: ab,
-            color: color
+            color: color,
+            check_ab: unsafe{CHECK_AB}
         }
     }
 
@@ -70,7 +73,8 @@ impl NegamaxPlayer {
                (mut alpha, beta): (PosnValue, PosnValue))
                -> NegamaxResult {
         // The top level is "special".
-        let top_level = self.search_depth == depth;
+        assert!(depth <= self.search_depth);
+        let top_level = depth == self.search_depth;
         // Depth prune.
         if depth == 0 {
             assert!(!top_level);
@@ -86,7 +90,7 @@ impl NegamaxPlayer {
                 return NegamaxValue(Loss)
             }
         };
-        // Find a best move and value.
+        // Set up.
         let mut best_value = Loss;
         let mut best_move = None;
         if top_level || (unsafe{SHUFFLE_MOVES} && self.ab) {
@@ -116,9 +120,9 @@ impl NegamaxPlayer {
             };
         };
         // Check ab if required.
-        if self.ab && unsafe{CHECK_AB} {
-            unsafe{CHECK_AB = false};
+        if self.ab && self.check_ab {
             let mut player = *self;
+            player.check_ab = false;
             let abv =
                 match player.negamax(posn, depth, (Loss, Win)) {
                     NegamaxMove(_, v) => v,
@@ -134,7 +138,6 @@ impl NegamaxPlayer {
                panic!("check_ab: d {}  abv {}  nmv {}  beta {}\n{}",
                        depth, abv, nmv, beta, posn);
             };
-            unsafe{CHECK_AB = true};
         };
         // Report.
         if top_level {
