@@ -10,6 +10,11 @@ use eval::*;
 use myrng;
 
 use std::cmp::*;
+use std::time::*;
+
+/// How many nodes to search before checking the timer again
+/// during ID.
+const TIMER_CHECK_INTERVAL: usize = 10000;
 
 // If true, ensure that ab-pruned result is same as unpruned
 // at each search step.
@@ -29,7 +34,11 @@ pub struct NegamaxPlayer {
     /// of correct color.
     color: Color,
     /// Check ab pruning if requested.
-    check_ab: bool
+    check_ab: bool,
+    /// Node count of current search.
+    nodes_searched: usize,
+    /// Start time and duration of current search, if ID.
+    search_timer: Option<(Instant, Duration)>
 }
 
 /// Negamax returns a move at top-level and a position value
@@ -40,20 +49,11 @@ enum NegamaxResult {
     NegamaxValue(PosnValue),
     /// Some best move in position, or None if
     /// there are no moves.
-    NegamaxMove(Option<Move>, PosnValue)
+    NegamaxMove(Option<Move>, PosnValue),
+    /// Search timed out in ID.
+    NegamaxTimeout
 }
 use self::NegamaxResult::*;
-
-impl NegamaxResult {
-
-    /// Extract the value or panic.
-    fn expect_value(self) -> PosnValue {
-        match self {
-            NegamaxValue(v) => v,
-            NegamaxMove(_, _) => panic!("move where value expected")
-        }
-    }
-}
 
 impl NegamaxPlayer {
     
@@ -63,15 +63,26 @@ impl NegamaxPlayer {
             search_depth: search_depth,
             ab: ab,
             color: color,
-            check_ab: unsafe{CHECK_AB}
+            check_ab: unsafe{CHECK_AB},
+            nodes_searched: 0,
+            search_timer: None
         }
     }
 
     /// Return the negamax value of the given position,
     /// pruned at the given depth.
-    fn negamax(&self, posn: &mut Posn, depth: usize,
+    fn negamax(&mut self, posn: &mut Posn, depth: usize,
                (mut alpha, beta): (PosnValue, PosnValue))
                -> NegamaxResult {
+        self.nodes_searched += 1;
+        // Check for timeout.
+        if let Some((start_time, search_duration)) = self.search_timer {
+            if self.nodes_searched % TIMER_CHECK_INTERVAL == 0 {
+                if start_time.elapsed() >= search_duration {
+                    return NegamaxTimeout
+                }
+            }
+        };
         // The top level is "special".
         assert!(depth <= self.search_depth);
         let top_level = depth == self.search_depth;
@@ -100,11 +111,16 @@ impl NegamaxPlayer {
         for m in moves {
             let (posn_value, undo) = posn.make_move(m);
             let v = match posn_value {
-                Playing(_) =>
-                    self.negamax(posn, depth - 1,
-                                 (beta.negate(), alpha.negate()))
-                    .expect_value()
-                    .negate(),
+                Playing(_) => {
+                    let v_opp =
+                        self.negamax(posn, depth - 1,
+                                     (beta.negate(), alpha.negate()));
+                    match v_opp {
+                        NegamaxValue(v) => v.negate(),
+                        NegamaxTimeout => return NegamaxTimeout,
+                        _ => panic!("negamax returned unexpected result")
+                    }
+                },
                 final_value => final_value
             };
             posn.unmake_move(m, undo);
@@ -123,16 +139,21 @@ impl NegamaxPlayer {
         if self.ab && self.check_ab {
             let mut player = *self;
             player.check_ab = false;
+            player.search_timer = None;
             let abv =
                 match player.negamax(posn, depth, (Loss, Win)) {
                     NegamaxMove(_, v) => v,
-                    NegamaxValue(v) => v
+                    NegamaxValue(v) => v,
+                    NegamaxTimeout => panic!("unexpected timeout in \
+                                              check_ab abv")
                 };
             player.ab = false;
             let nmv =
                 match player.negamax(posn, depth, (Loss, Win)) {
                     NegamaxMove(_, v) => v,
-                    NegamaxValue(v) => v
+                    NegamaxValue(v) => v,
+                    NegamaxTimeout => panic!("unexpected timeout in \
+                                              check_ab nmv")
                 };
             if abv != nmv {
                panic!("check_ab: d {}  abv {}  nmv {}  beta {}\n{}",
@@ -155,12 +176,14 @@ impl Player for NegamaxPlayer {
     // Expects to be called in an ongoing position.
     fn select_move(&mut self, posn: &mut Posn) -> MoveResult {
         assert!(posn.on_move == self.color);
-        match self.negamax(posn, self.search_depth, (Loss, Win)) {
+        let depth = self.search_depth;
+        match self.negamax(posn, depth, (Loss, Win)) {
             NegamaxMove(None, Playing(_)) =>
                 panic!("game over in nonterminal position"),
             NegamaxMove(None, v) => GameOver(v),
             NegamaxMove(Some(m), v) => NextMove(m, Some(v)),
-            NegamaxValue(_) => panic!("failed to choose a move")
+            NegamaxValue(_) => panic!("failed to choose a move"),
+            NegamaxTimeout => panic!("negamax_player unexpected timeout")
         }
     }
 
