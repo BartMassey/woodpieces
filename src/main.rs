@@ -126,6 +126,17 @@ fn get_player(name: &str, color: Color, analyze: bool) -> Option<Box<Player>> {
                 None
             }
         },
+        "id" => {
+            if desc.len() != 2 {
+                return None
+            };
+            let time = 
+                match desc[1].parse::<f32>() {
+                    Ok(t) => t,
+                    Err(_) => return None
+                };
+            Some(Box::new(IDPlayer::new(Some(time), true, color)))
+        },
         "offer" => {
             if desc.len() != 2 {
                 return None

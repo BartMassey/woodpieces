@@ -3,8 +3,8 @@
 
 //! Negamax player.
 
-use posn::*;
 use player::*;
+use posn::*;
 use moves::*;
 use eval::*;
 use myrng;
@@ -27,24 +27,24 @@ pub static mut SHUFFLE_MOVES: bool = false;
 #[derive(Clone, Copy)]
 pub struct NegamaxPlayer {
     /// Search depth.
-    search_depth: usize,
+    pub search_depth: usize,
     /// Use alpha-beta pruning.
-    ab: bool,
+    pub ab: bool,
     /// Ensure select_move() is called only with positions
     /// of correct color.
-    color: Color,
+    pub color: Color,
     /// Check ab pruning if requested.
-    check_ab: bool,
+    pub check_ab: bool,
     /// Node count of current search.
-    nodes_searched: usize,
+    pub nodes_searched: usize,
     /// Start time and duration of current search, if ID.
-    search_timer: Option<(Instant, Duration)>
+    pub search_timer: Option<(Instant, Duration)>
 }
 
 /// Negamax returns a move at top-level and a position value
 /// everywhere else.
 #[derive(Clone, Copy)]
-enum NegamaxResult {
+pub enum NegamaxResult {
     /// Value of the position.
     NegamaxValue(PosnValue),
     /// Some best move in position, or None if
@@ -53,7 +53,6 @@ enum NegamaxResult {
     /// Search timed out in ID.
     NegamaxTimeout
 }
-use self::NegamaxResult::*;
 
 impl NegamaxPlayer {
     
@@ -71,9 +70,9 @@ impl NegamaxPlayer {
 
     /// Return the negamax value of the given position,
     /// pruned at the given depth.
-    fn negamax(&mut self, posn: &mut Posn, depth: usize,
-               (mut alpha, beta): (PosnValue, PosnValue))
-               -> NegamaxResult {
+    pub fn negamax(&mut self, posn: &mut Posn, depth: usize,
+                   (mut alpha, beta): (PosnValue, PosnValue))
+                   -> NegamaxResult {
         self.nodes_searched += 1;
         // Check for timeout.
         if let Some((start_time, search_duration)) = self.search_timer {
@@ -117,7 +116,10 @@ impl NegamaxPlayer {
                                      (beta.negate(), alpha.negate()));
                     match v_opp {
                         NegamaxValue(v) => v.negate(),
-                        NegamaxTimeout => return NegamaxTimeout,
+                        NegamaxTimeout => {
+                            posn.unmake_move(m, undo);
+                            return NegamaxTimeout;
+                        },
                         _ => panic!("negamax returned unexpected result")
                     }
                 },

@@ -7,10 +7,13 @@
 mod random;
 mod negamax;
 mod imcs;
+mod id;
 
 pub use self::random::*;
 pub use self::negamax::*;
+pub use self::negamax::NegamaxResult::*;
 pub use self::imcs::*;
+pub use self::id::*;
 
 use posn::*;
 use moves::*;
