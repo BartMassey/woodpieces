@@ -219,18 +219,12 @@ pub type BoardArray = [[Square; NCOLS]; NROWS];
 /// Board structure.
 #[derive(PartialEq, Eq)]
 pub struct Board {
-    pub board: BoardArray
-}
-
-impl Board {
-    pub fn from_array(board: &BoardArray) -> Board {
-        Board { board: *board }
-    }
+    pub squares: BoardArray
 }
 
 impl fmt::Display for Board {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        for rs in self.board.iter().rev() {
+        for rs in self.squares.iter().rev() {
             for s in rs.iter() {
                 try!(write!(f, "{}", s));
             };
@@ -246,7 +240,7 @@ impl FromStr for Board {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         // Get a blank board array.
         let mut board = Board {
-            board: [[Empty; NCOLS]; NROWS]
+            squares: [[Empty; NCOLS]; NROWS]
         };
         // Split the board into rows.
         let mut rows = s.split("\n");
@@ -260,7 +254,7 @@ impl FromStr for Board {
             };
             c = 0;
             for s in row.chars() {
-                board.board[NROWS - r - 1][c] = try!(s.to_string().parse());
+                board.squares[NROWS - r - 1][c] = try!(s.to_string().parse());
                 c += 1;
             }
             if c != NCOLS {

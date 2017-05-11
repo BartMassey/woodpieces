@@ -16,7 +16,7 @@ pub const GAME_LENGTH: usize = 40;
 /// Position.
 #[derive(PartialEq, Eq)]
 pub struct Posn {
-    pub board: BoardArray,
+    pub board: Board,
     /// Move (not ply) counting from 1.
     pub move_num: usize,
     /// Side on move.
@@ -28,7 +28,7 @@ pub struct Posn {
 impl fmt::Display for Posn {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         try!(write!(f, "{} {}\n", self.move_num, self.on_move));
-        try!(write!(f, "{}", Board::from_array(&self.board)));
+        try!(write!(f, "{}", self.board));
         Ok(())
     }
 }
@@ -63,7 +63,7 @@ impl FromStr for Posn {
         let mut posn = Posn {
             move_num: move_num,
             on_move: on_move,
-            board: board.board,
+            board: board,
             posn_value: Draw
         };
         posn.posn_value = posn.value();

@@ -142,15 +142,15 @@ impl Piece {
     }
 }
 
-impl Posn {
+impl Board {
 
-    /// Fully evaluate position for side on move.
-    pub fn value(&self) -> PosnValue {
+    /// Return the value of the board for the given side.
+    pub fn value(&self, on_move: Color) -> PosnValue {
         let mut cur_value = 0.0;
         let mut found_kings = [false, false];
         for r in 0..NROWS {
             for c in 0..NCOLS {
-                match self.board[r][c] {
+                match self.squares[r][c] {
                     Empty => (),
                     Full(King(color)) => {
                         let i = color as usize;
@@ -159,7 +159,7 @@ impl Posn {
                     },
                     Full(piece) => {
                         let pv = piece.value();
-                        if piece.color() == self.on_move {
+                        if piece.color() == on_move {
                             cur_value += pv
                         } else {
                             cur_value -= pv
@@ -171,17 +171,30 @@ impl Posn {
         assert!(found_kings[0] || found_kings[1]);
         for kc in [White, Black].iter() {
             if !found_kings[*kc as usize] {
-                if self.on_move == *kc {
+                if on_move == *kc {
                     return Loss
                 } else {
                     return Win
                 }
             }
-        }
-        if self.move_num > GAME_LENGTH {
-            return Draw
         };
         Playing(cur_value)
+    }
+}
+
+impl Posn {
+
+    /// Fully evaluate position for side on move.
+    pub fn value(&self) -> PosnValue {
+        match self.board.value(self.on_move) {
+            Playing(v) =>
+                if self.move_num > GAME_LENGTH {
+                    Draw
+                } else {
+                    Playing(v)
+                },
+            v => v
+        }
     }
 
 }
@@ -189,34 +202,26 @@ impl Posn {
 impl PosnValue {
 
     /// This hard-to-name and hard-to-describe routine
-    /// returns the position value as adjusted by a move.
-    pub fn adjust(self, new_source: Square, old_source: Square,
-                  dest: Square) -> Self {
+    /// returns the adjustment to the position value
+    /// from a given move.
+    pub fn adjustment(dest: Square, old_source: Square,
+                      old_dest: Square) -> f32 {
 
-        let delta_value = || {
-
-            fn square_value(s: Square) -> f32 {
-                match s {
-                    Empty => 0.0,
-                    Full(King(_)) => 0.0,
-                    Full(piece) => piece.value()
-                }
+        fn square_value(s: Square) -> f32 {
+            match s {
+                Empty => 0.0,
+                Full(King(_)) => 0.0,
+                Full(piece) => piece.value()
             }
-
-            let osv = square_value(old_source);
-            if let Full(King(_)) = dest {
-                panic!("adjust in winning position")
-            };
-            let dv = square_value(dest);
-            let nsv = square_value(new_source);
-            nsv - osv + dv
-        };
-
-        match self {
-            Playing(s) =>
-              Playing(s + delta_value()),
-            _ => panic!("cannot adjust final position")
         }
+
+        if let Full(King(_)) = old_dest {
+            panic!("adjust in winning position")
+        };
+        let odv = square_value(old_dest);
+        let osv = square_value(old_source);
+        let dv = square_value(dest);
+        dv - osv + odv
     }
 
     /// This routine negates a position value in all the cases.
