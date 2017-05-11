@@ -12,11 +12,12 @@ This is a work in progress.
 
 * Performs fixed-depth negamax alpha-beta pruned search.
 * Plays on the Internet Minichess Server.
+* Can do fixed-timer iterative deepening.
 
 Still to do:
 
+* Heuristic time management
 * Transposition Tables
-* Iterative Deepening
 * Opening Book
 * Endgame Database
 * Improved heuristic
