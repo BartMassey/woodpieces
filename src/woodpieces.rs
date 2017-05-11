@@ -5,6 +5,7 @@
 //! designed both for reasonable efficiency and
 //! tutorial value.
 
+mod board;
 mod posn;
 mod moves;
 mod player;
