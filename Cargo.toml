@@ -10,3 +10,7 @@ encoding = "0.2"
 
 [profile.release]
 debug = true
+
+[[bin]]
+name = "woodpieces"
+path = "src/woodpieces.rs"
