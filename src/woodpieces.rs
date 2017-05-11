@@ -67,7 +67,7 @@ fn play_game(posn: &mut Posn, white: &mut Box<Player>, black: &mut Box<Player>)
                 };
                 // Make the move and return the win or draw if
                 // the game is over.
-                let (move_result, _) = posn.make_move(chosen_move);
+                let (move_result, _) = posn.make_move(&chosen_move);
                 match move_result {
                     Playing(_) => (),
                     final_result => {
@@ -207,7 +207,7 @@ fn run_analyze(posn: &mut Posn, opts: &Options, player_str: &str) {
         };
     let mut results = Vec::new();
     let moves = posn.movegen();
-    for m in moves {
+    for ref m in moves {
         let (posn_value, undo) = posn.make_move(m);
         let value = match posn_value {
             Playing(_) => match player.select_move(posn) {
@@ -217,8 +217,8 @@ fn run_analyze(posn: &mut Posn, opts: &Options, player_str: &str) {
             },
             final_value => final_value.negate()
         };
-        posn.unmake_move(m, undo);
-        results.push((value, m));
+        posn.unmake_move(m, &undo);
+        results.push((value, *m));
     };
     results.sort();
     print!("{}", posn);

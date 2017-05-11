@@ -107,7 +107,7 @@ impl NegamaxPlayer {
             myrng::shuffle(&mut moves);
         };
         // The actual search.
-        for m in moves {
+        for ref m in moves {
             let (posn_value, undo) = posn.make_move(m);
             let v = match posn_value {
                 Playing(_) => {
@@ -117,7 +117,7 @@ impl NegamaxPlayer {
                     match v_opp {
                         NegamaxValue(v) => v.negate(),
                         NegamaxTimeout => {
-                            posn.unmake_move(m, undo);
+                            posn.unmake_move(m, &undo);
                             return NegamaxTimeout;
                         },
                         _ => panic!("negamax returned unexpected result")
@@ -125,12 +125,12 @@ impl NegamaxPlayer {
                 },
                 final_value => final_value
             };
-            posn.unmake_move(m, undo);
+            posn.unmake_move(m, &undo);
             alpha = max(alpha, v);
             if best_value == Loss || v > best_value {
                 best_value = v;
                 if top_level {
-                    best_move = Some(m);
+                    best_move = Some(*m);
                 };
             };
             if best_value == Win || (self.ab && alpha >= beta) {

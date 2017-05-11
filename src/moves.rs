@@ -293,8 +293,8 @@ impl Board {
     /// resulting state: a `PosnValue` of `Playing`(d)
     /// indicates a delta of d should be applied to the
     /// current value of the position.
-    pub fn make_move(&mut self, on_move: Color, move_num: usize, m: Move)
-                     -> (PosnValue, Square, Square) {
+    pub fn make_move(&mut self, on_move: Color, move_num: usize, m: &Move)
+                     -> Undo {
         let ((rs, cs), (re, ce)) = m.coords();
         // Save information for update and result.
         let old_source = self.squares[rs][cs];
@@ -323,14 +323,14 @@ impl Board {
         // information.
         self.squares[rs][cs] = Empty;
         self.squares[re][ce] = dest;
-        (result, old_source, old_dest)
+        Undo(old_source, old_dest, result)
     }
         
-    pub fn unmake_move(&mut self, m: Move, putback: Undo) {
+    pub fn unmake_move(&mut self, m: &Move, putback: &Undo) {
         // Destructure the move and undo information.
         let ((rs, cs), (re, ce)) = m.coords();
-        let Undo(source, dest, _) = putback;
-        // Put the source and destination squares and value back.
+        let &Undo(source, dest, _) = putback;
+        // Put the source and destination squares back.
         self.squares[rs][cs] = source;
         self.squares[re][ce] = dest;
     }
@@ -345,10 +345,11 @@ impl Posn {
     }
 
     /// Apply the given move to the board.
-    pub fn make_move(&mut self, m: Move) -> (PosnValue, Undo) {
-        let (move_value, old_source, old_dest) =
+    pub fn make_move(&mut self, m: &Move) -> (PosnValue, Undo) {
+        let Undo(old_source, old_dest, move_value) =
             self.board.make_move(self.on_move, self.move_num, m);
         let undo = Undo(old_source, old_dest, self.posn_value);
+        // Adjust the position value as needed.
         let adj_v = match move_value {
             Playing(v) => {
                 if let Playing(ov) = self.posn_value {
@@ -383,11 +384,11 @@ impl Posn {
 
     /// Undo the given move using its coordinates and
     /// supplied undo information.
-    pub fn unmake_move(&mut self, m: Move, putback: Undo) {
+    pub fn unmake_move(&mut self, m: &Move, putback: &Undo) {
         // Undo the board.
         self.board.unmake_move(m, putback);
         // Repair the position value.
-        let Undo(_, _, posn_value) = putback;
+        let &Undo(_, _, posn_value) = putback;
         self.posn_value = posn_value;
         // Flip the side back and undo the move number
         // update.
