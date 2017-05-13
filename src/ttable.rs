@@ -13,6 +13,10 @@
 
 use posn::*;
 use eval::*;
+#[cfg(test)]
+use zobrist;
+#[cfg(test)]
+use moves::*;
 
 /// Default ttable size: see `TTable::new()` for details.
 /// XXX Cannot be bigger than 2**31 (2 billion entries)
@@ -60,38 +64,40 @@ impl TTable {
         }
     }
 
+    fn compute_index(&self, posn: &Posn) -> usize {
+        let mask = (self.contents.len() - 1) as usize;
+        posn.hash as usize & mask
+    }
+
     /// Insert a state in the ttable, with all the trimmings.
     pub fn insert(&mut self, posn: &Posn, value: PosnValue,
               beta: PosnValue, depth: usize) {
         let start_depth = 2 * posn.move_num + posn.on_move as usize;
-        let hash = posn.hash;
         let ttentry = TTEntry {
-            hash: hash,
+            hash: posn.hash,
             value: value,
             beta: beta,
             depth: depth,
             start_depth: start_depth
         };
-        let mask = ((1<<self.contents.len()) - 1) as usize;
-        let i = hash as usize & mask;
+        let i = self.compute_index(posn);
         self.contents[i] = Some(ttentry);
     }
 
     /// If posn is in the ttable, return its info.
     pub fn lookup(&self, posn: &Posn,
-              beta: PosnValue, depth: usize)
-              -> Option<PosnValue> {
-        let hash = posn.hash;
-        let mask = ((1<<self.contents.len()) - 1) as usize;
-        let i = hash as usize & mask;
+                  beta: PosnValue, depth: usize,
+                  any_hit: bool)
+                  -> Option<PosnValue> {
+        let i = self.compute_index(posn);
         self.contents[i].as_ref().and_then(|ttentry| {
             let exact = match ttentry.value {
                 Playing(_) => false,
                 _ => true
             };
-            if ttentry.hash != hash {
+            if ttentry.hash != posn.hash {
                 None
-            } else if exact {
+            } else if any_hit || exact {
                 Some(ttentry.value)
             } else if ttentry.depth < depth {
                 None
@@ -104,4 +110,61 @@ impl TTable {
                 }
         })
     }
+
+    #[cfg(test)]
+    fn delete(&mut self, posn: &Posn) {
+        let i = self.compute_index(posn);
+        self.contents[i] = None;
+    }
+}
+
+// Just a basic sanity check on a single position.
+#[test]
+fn check_ttable_ops() {
+    zobrist::fill_table();
+    let posn_str =
+      "1 W\n\
+       kqbnr\n\
+       pppPp\n\
+       .....\n\
+       .....\n\
+       PPP.P\n\
+       RNBQK\n";
+    let mut posn: Posn = posn_str.parse().expect("invalid test position");
+    unsafe{ TTABLE_LG_SIZE = 20 };
+    let mut ttable = TTable::new();
+    // Some values.
+    let bogus_value = Playing(0.0);
+    let bogus_result = Some(bogus_value);
+    let larger_beta = Playing(1.0);
+    let smaller_beta = Playing(-1.0);
+    // Set up the position with an open window.
+    ttable.insert(&posn, bogus_value, larger_beta, 9);
+    // If everything is in-bounds, we're good.
+    let result = ttable.lookup(&posn, Win, 8, false);
+    assert!(result == bogus_result);
+    // If lookup beta is small, we're good.
+    let result = ttable.lookup(&posn, Loss, 8, false);
+    assert!(result == bogus_result);
+    // If the depth is too shallow, no good.
+    let result = ttable.lookup(&posn, Loss, 10, false);
+    assert!(result == None);
+    // If the depth is too shallow but we'll take anything, we're good.
+    let result = ttable.lookup(&posn, Loss, 10, true);
+    assert!(result == bogus_result);
+    // Set up the position as barely pruned.
+    ttable.delete(&posn);
+    ttable.insert(&posn, bogus_value, bogus_value, 9);
+    // If the lookup window is low enough, we're good.
+    let result = ttable.lookup(&posn, smaller_beta, 8, false);
+    assert!(result == bogus_result);
+    // If the lookup window is too high, no good.
+    let result = ttable.lookup(&posn, larger_beta, 8, false);
+    assert!(result == None);
+    // Add a successor position.
+    let capture: Move = "d5-e6".parse().expect("invalid test move");
+    let _ = posn.make_move(&capture);
+    // We should always miss on this missing position.
+    let result = ttable.lookup(&posn, Loss, 1, true);
+    assert!(result == None);
 }

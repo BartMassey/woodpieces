@@ -18,7 +18,7 @@ pub static mut CHECK_INCREMENTAL_EVAL: bool = false;
 pub struct ParseMoveError(String);
 
 /// Location coordinates on the board.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Loc {
     /// Row.
     pub r: usize,
@@ -82,7 +82,7 @@ impl PartialOrd for Loc {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct Move {
     /// Start location of move.
     pub start: Loc,

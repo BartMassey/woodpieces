@@ -10,7 +10,7 @@ use std::cmp::Ordering;
 use std::cmp::Ordering::*;
 
 /// Value of current position.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum PosnValue {
     /// Given side has won.
     Win,
