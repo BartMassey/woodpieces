@@ -127,17 +127,19 @@ impl PartialEq for PosnValue {
 
 impl Eq for PosnValue {}
 
+/// Rank values of pieces, in increasing order. This is kind
+/// of gross, but Rust doesn't let us index an array with
+/// the Rank enum directly.
+const RANK_VALUES: [f32; 5] = [1.0, 1.5, 3.0, 4.0, 6.0];
+
 impl Piece {
+
     /// Generic material value of a piece. Should not
     /// be called with a King.
     pub fn value(self) -> f32 {
-        match self {
-            King(_) => panic!("king has no defined value"),
-            Queen(_) => 6.0,
-            Rook(_) => 4.0,
-            Bishop(_) => 3.0,
-            Knight(_) => 1.5,
-            Pawn(_) => 1.0
+        match self.rank {
+            King => panic!("king has no defined value"),
+            r => RANK_VALUES[r as usize]
         }
     }
 }
@@ -152,14 +154,14 @@ impl Board {
             for c in 0..NCOLS {
                 match self.squares[r][c] {
                     Empty => (),
-                    Full(King(color)) => {
-                        let i = color as usize;
+                    Full(piece) if piece.rank == King => {
+                        let i = piece.color as usize;
                         assert!(!found_kings[i]);
                         found_kings[i] = true;
                     },
                     Full(piece) => {
                         let pv = piece.value();
-                        if piece.color() == on_move {
+                        if piece.color == on_move {
                             cur_value += pv
                         } else {
                             cur_value -= pv
@@ -210,12 +212,16 @@ impl PosnValue {
         fn square_value(s: Square) -> f32 {
             match s {
                 Empty => 0.0,
-                Full(King(_)) => 0.0,
-                Full(piece) => piece.value()
+                Full(piece) =>
+                    if piece.rank == King {
+                        0.0
+                    } else {
+                        piece.value()
+                    }
             }
         }
 
-        if let Full(King(_)) = old_dest {
+        if let Some(King) = old_dest.rank() {
             panic!("adjust in winning position")
         };
         let odv = square_value(old_dest);

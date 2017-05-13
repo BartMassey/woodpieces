@@ -164,7 +164,7 @@ impl Board {
             r0: usize, c0: usize, dr: isize, dc: isize,
             one_step: bool, capture_mode: Capture) {
         // Ensure moving one of the right color pieces.
-        assert!(self.squares[r0][c0].color() == on_move);
+        assert!(self.squares[r0][c0].color() == Some(on_move));
         // Set up the destination location markers.
         let mut r = r0 as isize;
         let mut c = c0 as isize;
@@ -183,7 +183,7 @@ impl Board {
                 match t {
                     Empty => capture_mode != Capture::Only,
                     Full(p) =>
-                        p.color() == on_move.opponent() &&
+                        p.color == on_move.opponent() &&
                         capture_mode != Capture::No
                 };
             // If the move is legal, save it. Otherwise stop.
@@ -227,9 +227,9 @@ impl Board {
                 let s = self.squares[r][c];
                 match s {
                     Empty => continue,
-                    Full(piece) => if piece.color() == on_move {
-                        match piece {
-                            King(_) => {
+                    Full(piece) => if piece.color == on_move {
+                        match piece.rank {
+                            King => {
                                 self.symscan(on_move, &mut moves,
                                              r, c, 1, 0,
                                              true, Capture::Yes);
@@ -237,7 +237,7 @@ impl Board {
                                              r, c, 1, 1,
                                              true, Capture::Yes);
                             },
-                            Queen(_) => {
+                            Queen => {
                                 self.symscan(on_move, &mut moves,
                                              r, c, 1, 0,
                                              false, Capture::Yes);
@@ -245,12 +245,12 @@ impl Board {
                                              r, c, 1, 1,
                                              false, Capture::Yes);
                             },
-                            Rook(_) => {
+                            Rook => {
                                 self.symscan(on_move, &mut moves,
                                              r, c, 1, 0,
                                              false, Capture::Yes);
                             },
-                            Bishop(_) => {
+                            Bishop => {
                                 self.symscan(on_move, &mut moves,
                                              r, c, 1, 1,
                                              false, Capture::Yes);
@@ -258,7 +258,7 @@ impl Board {
                                              r, c, 1, 0,
                                              true, Capture::No);
                             },
-                            Knight(_) => {
+                            Knight => {
                                 self.symscan(on_move, &mut moves,
                                              r, c, 2, -1,
                                              true, Capture::Yes);
@@ -266,7 +266,7 @@ impl Board {
                                              r, c, 2, 1,
                                              true, Capture::Yes);
                             },
-                            Pawn(_) => {
+                            Pawn => {
                                 let dirn = match on_move {
                                     White => 1,
                                     Black => -1
@@ -300,18 +300,18 @@ impl Board {
         let old_source = self.squares[rs][cs];
         let old_dest = self.squares[re][ce];
         let mut dest = old_source;
-        assert!(old_source.color() == on_move);
+        assert!(old_source.color() == Some(on_move));
         // Handle pawn promotion.
-        if let Full(Pawn(source_color)) = old_source {
+        if let Full(Piece{rank: Pawn, color: source_color}) = old_source {
             if (source_color == White && re == NROWS - 1) ||
                (source_color == Black && re == 0) {
-                   dest = Full(Queen(source_color));
+                   dest = Full(Piece{rank: Queen, color: source_color});
             };
         };
         // Handle win by king capture, draw by number of
         // moves, and update of the position value.
         let result =
-            if let Full(King(dest_color)) = old_dest {
+            if let Full(Piece{rank: King, color: dest_color}) = old_dest {
                 assert!(dest_color == on_move.opponent());
                 Win
             } else if on_move == Black && move_num >= GAME_LENGTH {

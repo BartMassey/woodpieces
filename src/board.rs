@@ -79,12 +79,19 @@ impl FromStr for Square {
 
 impl Square {
 
-    // If the square has a colored piece in it, return its
-    // color.
-    pub fn color(self) -> Color {
+    /// Return the color of the piece in the square, if any.
+    pub fn color(self) -> Option<Color> {
         match self {
-            Empty => panic!("color of empty square"),
-            Full(p) => p.color()
+            Empty => None,
+            Full(p) => Some(p.color)
+        }
+    }
+
+    /// Return the rank of the piece in the square, if any.
+    pub fn rank(self) -> Option<Rank> {
+        match self {
+            Empty => None,
+            Full(p) => Some(p.rank)
         }
     }
 }
@@ -129,27 +136,6 @@ impl Color {
     }
 }
 
-/// Pieces.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Piece { King(Color), Queen(Color), Rook(Color),
-                 Bishop(Color), Knight(Color), Pawn(Color) }
-pub use self::Piece::*;
-
-impl Piece {
-
-    /// Return the color of the given piece.
-    pub fn color(self) -> Color {
-        match self {
-            King(color) => color,
-            Queen(color) => color,
-            Rook(color) => color,
-            Knight(color) => color,
-            Bishop(color) => color,
-            Pawn(color) => color
-        }
-    }
-}
-
 /// Return the uppercase version of a lowercase ASCII character,
 /// leaving other characters alone. XXX Rust hates ASCII.
 fn uppercase(c: char) -> char {
@@ -159,20 +145,57 @@ fn uppercase(c: char) -> char {
     c
 }
 
+/// Return the lowercase version of an uppercase ASCII character,
+/// leaving other characters alone. XXX Rust hates ASCII.
+fn lowercase(c: char) -> char {
+    if c >= 'A' && c <= 'Z' {
+        return ((c as isize) - ('A' as isize) + ('a' as isize)) as u8 as char
+    };
+    c
+}
+
+/// Ranks.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Rank { Pawn, Knight, Bishop, Rook, Queen, King }
+pub use self::Rank::*;
+
+/// XXX This piece of bletchery is because Rust does not allow
+/// directly iterating over the elements of a simple enum.
+/// This is *bad*, but there's nothing obvious to be done.
+const RANKS: [Rank; 6] = [Pawn, Knight, Bishop, Rook, Queen, King];
+
+/// The names of the ranks.
+const RANK_CHARS: [char; 6] = ['p', 'n', 'b', 'r', 'q', 'k'];
+
+impl Rank {
+
+    /// Get the rank described by the given character.
+    fn from_char(c0: char) -> Result<Rank, DescriptionError> {
+        let c = lowercase(c0);
+        // Get and return the piece.
+        for i in 0..RANK_CHARS.len() {
+            if RANK_CHARS[i] == c {
+                return Ok(RANKS[i])
+            }
+        }
+        description_error(format!("bad rank '{}'", c0))
+    }
+}
+
+/// Pieces.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Piece {
+    pub color: Color,
+    pub rank: Rank
+}
+
 /// Produce a piece string
 impl fmt::Display for Piece {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        let piece = match *self {
-            King(_) => 'k',
-            Queen(_) => 'q',
-            Rook(_) => 'r',
-            Knight(_) => 'n',
-            Bishop(_) => 'b',
-            Pawn(_) => 'p'
-        };
-        let colored_piece = match self.color() {
-            White => uppercase(piece),
-            Black => piece
+        let rank_char = RANK_CHARS[self.rank as usize];
+        let colored_piece = match self.color {
+            White => uppercase(rank_char),
+            Black => rank_char
         };
         write!(f, "{}", colored_piece)
     }
@@ -187,25 +210,15 @@ impl FromStr for Piece {
             return description_error(format!("piece not 1 char '{}'", s));
         };
         let c = schars[0] as char;
+        // Get the rank of the piece.
+        let rank = try!(Rank::from_char(c));
         // Lowercase is Black, uppercase is White.
-        let color = if c >= 'a' && c <= 'z' {
-            Black
+        if c >= 'a' && c <= 'z' {
+            return Ok(Piece{color: Black, rank: rank})
         } else if c >= 'A' && c <= 'Z' {
-            White
-        } else {
-            return description_error(format!("not a piece '{}'", s));
+            return Ok(Piece{color: White, rank: rank})
         };
-        // Get and return the piece.
-        let piece = match uppercase(c) {
-            'K' => King(color),
-            'Q' => Queen(color),
-            'B' => Bishop(color),
-            'N' => Knight(color),
-            'R' => Rook(color),
-            'P' => Pawn(color),
-            _ => return description_error(format!("bad piece '{}'", s))
-        };
-        Ok(piece)
+        description_error(format!("not a piece '{}'", s))
     }
 }
 
