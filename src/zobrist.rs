@@ -13,7 +13,7 @@ static mut ZOBRIST_TABLE: ZobristTable = [[[[0; NCOLORS]; NRANKS]; NCOLS]; NROWS
 /// We also need a Zobrist key for hashing a position, which includes side-on-move.
 static mut ZOBRIST_SIDE_BLACK: u64 = 0;
 
-pub fn fill_zobrist_table() {
+pub fn fill_table() {
     for r in 0..NROWS {
         for c in 0..NCOLS {
             for p in 0..NRANKS {
@@ -93,7 +93,7 @@ impl Posn {
 // Just a basic sanity check on a single position.
 #[test]
 fn check_incremental_hash() {
-    fill_zobrist_table();
+    fill_table();
     let posn_str =
       "1 W\n\
        kqbnr\n\

@@ -11,7 +11,7 @@ mod moves;
 mod player;
 mod eval;
 mod myrng;
-mod ttable;
+mod zobrist;
 
 use posn::*;
 use player::*;
@@ -246,7 +246,7 @@ fn main() {
     // Set up the RNG.
     myrng::seed();
     // Set up the ttable hash data.
-    ttable::fill_zobrist_table();
+    zobrist::fill_table();
     // Parse arguments.
     let args: Vec<String> = env::args().collect();
     let mut opts = Options::new();
