@@ -62,12 +62,8 @@ pub enum NegamaxResult {
 impl NegamaxPlayer {
     
     /// Create a new negamax player.
-    pub fn new(search_depth: usize, ab: bool, color: Color) -> Self {
-        let ttable = if unsafe{TTABLE_LG_SIZE} > 0 {
-            Some(Box::new(TTable::new()))
-        } else {
-            None
-        };
+    pub fn new(search_depth: usize, ab: bool, color: Color,
+               ttable: Option<Box<TTable>>) -> Self {
         NegamaxPlayer {
             search_depth: search_depth,
             ab: ab,

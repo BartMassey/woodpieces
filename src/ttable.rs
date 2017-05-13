@@ -52,6 +52,14 @@ impl TTable {
         TTable{ contents: contents }
     }
     
+    pub fn default() -> Option<Box<TTable>> {
+        if unsafe{TTABLE_LG_SIZE} > 0 {
+            Some(Box::new(TTable::new()))
+        } else {
+            None
+        }
+    }
+
     /// Insert a state in the ttable, with all the trimmings.
     pub fn insert(&mut self, posn: &Posn, value: PosnValue,
               beta: PosnValue, depth: usize) {

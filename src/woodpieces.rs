@@ -115,17 +115,14 @@ fn get_player(name: &str, color: Color, analyze: bool) -> Option<Box<Player>> {
     };
     match desc[0] {
         "random" => { Some(Box::new(RandomPlayer::new())) },
-        "heuristic" => { Some(Box::new(NegamaxPlayer::new(1, false, color))) },
-        "negamax" => {
-            if let Some(depth) = get_depth() {
-                Some(Box::new(NegamaxPlayer::new(depth, false, color)))
-            } else {
-                None
-            }
+        "heuristic" => {
+            Some(Box::new(NegamaxPlayer::new(1, false, color, None)))
         },
-        "ab" => {
+        "negamax" | "ab" => {
             if let Some(depth) = get_depth() {
-                Some(Box::new(NegamaxPlayer::new(depth, true, color)))
+                let ab = desc[0] == "ab";
+                let tt = TTable::default();
+                Some(Box::new(NegamaxPlayer::new(depth, ab, color, tt)))
             } else {
                 None
             }
@@ -139,7 +136,8 @@ fn get_player(name: &str, color: Color, analyze: bool) -> Option<Box<Player>> {
                     Ok(t) => t,
                     Err(_) => return None
                 };
-            Some(Box::new(IDPlayer::new(Some(time), true, color)))
+            let tt = TTable::default();
+            Some(Box::new(IDPlayer::new(Some(time), true, color, tt)))
         },
         "offer" => {
             if desc.len() != 2 {

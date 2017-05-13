@@ -7,6 +7,7 @@
 use posn::*;
 use player::*;
 use eval::*;
+use ttable::*;
 
 use std::time::*;
 
@@ -27,9 +28,10 @@ pub struct IDPlayer {
 impl IDPlayer {
     
     /// Create a new negamax player.
-    pub fn new(search_time: Option<f32>, ab: bool, color: Color) -> Self {
+    pub fn new(search_time: Option<f32>, ab: bool,
+               color: Color, ttable: Option<Box<TTable>>) -> Self {
         // XXX 1 is arbitrary here. Should be overwritten by ID.
-        let player = NegamaxPlayer::new(1, ab, color);
+        let player = NegamaxPlayer::new(1, ab, color, ttable);
         let search_duration = search_time.map(
             |secs| {
                 let ms = (secs * 1000.0).ceil() as u64;
