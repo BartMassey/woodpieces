@@ -21,6 +21,11 @@ fn random() -> u64 {
     }
 }
 
+/// Return a white 64-bit random number.
+pub fn random64() -> u64 {
+    (random() << 32) | (random() >> 32)
+}
+
 /// Set the PRNG seed to a known value.
 #[allow(dead_code)]
 pub fn srandom(seed: u64) {
