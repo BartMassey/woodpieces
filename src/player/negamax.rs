@@ -23,6 +23,9 @@ pub static mut CHECK_AB: bool = false;
 // If true, shuffle the move list in negamax;
 pub static mut SHUFFLE_MOVES: bool = false;
 
+// If true, shuffle the top-level move list in negamax;
+pub static mut SHUFFLE_TOP: bool = true;
+
 /// Negamax player state.
 #[derive(Clone, Copy)]
 pub struct NegamaxPlayer {
@@ -103,7 +106,8 @@ impl NegamaxPlayer {
         // Set up.
         let mut best_value = Loss;
         let mut best_move = None;
-        if top_level || (unsafe{SHUFFLE_MOVES} && self.ab) {
+        if (unsafe{SHUFFLE_TOP} && top_level) ||
+            (unsafe{SHUFFLE_MOVES} && self.ab) {
             myrng::shuffle(&mut moves);
         };
         // The actual search.

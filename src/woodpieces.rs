@@ -261,6 +261,8 @@ fn main() {
     opts.optflag("", "check-eval", "check incremental eval against full");
     opts.optflag("", "check-ab", "check ab-pruned search against full");
     opts.optflag("", "shuffle", "shuffle moves in ab");
+    opts.optflag("", "no-shuffle-top",
+                 "do not shuffle moves to be returned in negamax");
     opts.optflag("", "no-hash", "do not maintain hash (turns off ttable)");
     opts.optflag("", "no-ttable", "do not use transposition table");
     let matches = match opts.parse(&args[1..]) {
@@ -289,6 +291,11 @@ fn main() {
     // Turn off move shuffling in ab when asked for.
     if matches.opt_present("shuffle") {
         unsafe{ SHUFFLE_MOVES = true };
+    };
+
+    // Turn off top-level move shuffling in negamax when asked for.
+    if matches.opt_present("no-shuffle-top") {
+        unsafe{ SHUFFLE_TOP = false };
     };
 
     // Turn off hashing if desired.
