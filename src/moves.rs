@@ -13,6 +13,9 @@ use std::cmp::Ordering;
 /// answer as full eval (slow).
 pub static mut CHECK_INCREMENTAL_EVAL: bool = false;
 
+/// Control the use of the ttable.
+pub static mut USE_TTABLE: bool = true;
+
 /// Move parsing error.
 #[derive(Debug)]
 pub struct ParseMoveError(String);
@@ -150,7 +153,7 @@ enum Capture {
 
 /// Move undo information for `unmake_move()`.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct Undo(Square, Square, PosnValue);
+pub struct Undo(Square, Square, PosnValue, u64);
 
 impl Board {
 
@@ -293,7 +296,8 @@ impl Board {
     /// resulting state: a `PosnValue` of `Playing`(d)
     /// indicates a delta of d should be applied to the
     /// current value of the position.
-    pub fn make_move(&mut self, on_move: Color, move_num: usize, m: &Move)
+    pub fn make_move(&mut self, on_move: Color, move_num: usize,
+                     m: &Move, hash: u64)
                      -> Undo {
         let ((rs, cs), (re, ce)) = m.coords();
         // Save information for update and result.
@@ -321,15 +325,21 @@ impl Board {
             };
         // Update the board and return the necessary
         // information.
+        let new_hash =
+            if unsafe{USE_HASH} {
+                self.zobrist_move_hash(hash, &m.start, &m.end, dest)
+            } else {
+                0
+            };
         self.squares[rs][cs] = Empty;
         self.squares[re][ce] = dest;
-        Undo(old_source, old_dest, result)
+        Undo(old_source, old_dest, result, new_hash)
     }
         
     pub fn unmake_move(&mut self, m: &Move, putback: &Undo) {
         // Destructure the move and undo information.
         let ((rs, cs), (re, ce)) = m.coords();
-        let &Undo(source, dest, _) = putback;
+        let &Undo(source, dest, _, _) = putback;
         // Put the source and destination squares back.
         self.squares[rs][cs] = source;
         self.squares[re][ce] = dest;
@@ -344,11 +354,17 @@ impl Posn {
         self.board.movegen(self.on_move)
     }
 
-    /// Apply the given move to the board.
+    /// Apply the given move to the position.
     pub fn make_move(&mut self, m: &Move) -> (PosnValue, Undo) {
-        let Undo(old_source, old_dest, move_value) =
-            self.board.make_move(self.on_move, self.move_num, m);
-        let undo = Undo(old_source, old_dest, self.posn_value);
+        let Undo(old_source, old_dest, move_value, hash) =
+            self.board.make_move(self.on_move, self.move_num, m, self.hash);
+        let undo = Undo(old_source, old_dest, self.posn_value, self.hash);
+        self.hash =
+            if unsafe{USE_HASH} {
+                self.zobrist_side_change_hash(hash)
+            } else {
+                0
+            };
         // Adjust the position value as needed.
         let adj_v = match move_value {
             Playing(v) => {
@@ -388,8 +404,9 @@ impl Posn {
         // Undo the board.
         self.board.unmake_move(m, putback);
         // Repair the position value.
-        let &Undo(_, _, posn_value) = putback;
+        let &Undo(_, _, posn_value, hash) = putback;
         self.posn_value = posn_value;
+        self.hash = hash;
         // Flip the side back and undo the move number
         // update.
         match self.on_move {

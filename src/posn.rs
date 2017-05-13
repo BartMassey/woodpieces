@@ -13,6 +13,9 @@ use eval::*;
 /// Number of moves in a complete game.
 pub const GAME_LENGTH: usize = 40;
 
+/// Control the maintenance of Zobrist hashes for positions.
+pub static mut USE_HASH: bool = true;
+
 /// Position.
 #[derive(PartialEq, Eq)]
 pub struct Posn {
@@ -22,7 +25,9 @@ pub struct Posn {
     /// Side on move.
     pub on_move: Color,
     /// Value of position for side on move.
-    pub posn_value: PosnValue
+    pub posn_value: PosnValue,
+    /// Zobrist hash of position.
+    pub hash: u64
 }
 
 impl fmt::Display for Posn {
@@ -64,9 +69,16 @@ impl FromStr for Posn {
             move_num: move_num,
             on_move: on_move,
             board: board,
-            posn_value: Draw
+            posn_value: Draw,
+            hash: 0
         };
         posn.posn_value = posn.value();
+        posn.hash =
+            if unsafe{USE_HASH} {
+                posn.zobrist_hash()
+            } else {
+                0
+            };
         // Return the completed position.
         Ok(posn)
     }

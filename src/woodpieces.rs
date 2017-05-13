@@ -261,6 +261,8 @@ fn main() {
     opts.optflag("", "check-eval", "check incremental eval against full");
     opts.optflag("", "check-ab", "check ab-pruned search against full");
     opts.optflag("", "shuffle", "shuffle moves in ab");
+    opts.optflag("", "no-hash", "do not maintain hash (turns off ttable)");
+    opts.optflag("", "no-ttable", "do not use transposition table");
     let matches = match opts.parse(&args[1..]) {
         Ok(m) => m,
         Err(f) => {
@@ -271,22 +273,32 @@ fn main() {
 
     // Shut the program up when called for.
     if matches.opt_present("quiet") {
-        unsafe {DISPLAY_GAME = false};
+        unsafe{ DISPLAY_GAME = false };
     };
 
     // Turn on checking of incremental eval when asked for.
     if matches.opt_present("check-eval") {
-        unsafe { CHECK_INCREMENTAL_EVAL = true };
+        unsafe{ CHECK_INCREMENTAL_EVAL = true };
     };
 
     // Turn on checking of ab when asked for.
     if matches.opt_present("check-ab") {
-        unsafe { CHECK_AB = true };
+        unsafe{ CHECK_AB = true };
     };
 
     // Turn off move shuffling in ab when asked for.
     if matches.opt_present("shuffle") {
-        unsafe { SHUFFLE_MOVES = true };
+        unsafe{ SHUFFLE_MOVES = true };
+    };
+
+    // Turn off hashing if desired.
+    if matches.opt_present("no-hash") {
+        unsafe{ USE_HASH = false };
+    };
+
+    // Turn off ttables if desired.
+    if !unsafe{USE_HASH} || matches.opt_present("no-ttable") {
+        unsafe{ USE_TTABLE = false };
     };
 
     // Get initial position.

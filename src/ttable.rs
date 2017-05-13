@@ -47,7 +47,9 @@ impl Board {
     }
 
     /// Adjust the given Zobrist hash to reflect a move on the board.
-    pub fn zobrist_move_hash(&self, h: u64, old_loc: &Loc, new_loc: &Loc, dest: Piece) -> u64 {
+    pub fn zobrist_move_hash(&self, h: u64,
+                             old_loc: &Loc, new_loc: &Loc, dest: Square)
+                             -> u64 {
         let z_piece = |loc: &Loc, piece: Piece| {
             let p = piece.rank as usize;
             let s = piece.color as usize;
@@ -61,7 +63,12 @@ impl Board {
         };
         let old_source_hash = z_square(old_loc);
         let new_source_hash = z_square(new_loc);
-        let new_dest_hash = z_piece(new_loc, dest);
+        let new_dest_hash =
+            if let Full(dest_piece) = dest {
+                z_piece(new_loc, dest_piece)
+            } else {
+                panic!("no ending piece for move hashing")
+            };
         h ^ old_source_hash ^ new_source_hash ^ new_dest_hash
     }
 }
@@ -98,7 +105,7 @@ fn check_incremental_hash() {
     let mut posn: Posn = posn_str.parse().expect("invalid test position");
     let start_hash = posn.zobrist_hash();
     let capture: Move = "d5-e6".parse().expect("invalid test move");
-    let white_queen = Piece{rank: Queen, color: White};
+    let white_queen = Full(Piece{rank: Queen, color: White});
     let move_hash =
         posn.board.zobrist_move_hash(start_hash, &capture.start,
                                      &capture.end, white_queen);
@@ -107,4 +114,5 @@ fn check_incremental_hash() {
     let _ = posn.make_move(&capture);
     let ref_hash = posn.zobrist_hash();
     assert!(end_hash == ref_hash);
+    assert!(posn.hash == ref_hash);
 }
