@@ -110,11 +110,14 @@ impl NegamaxPlayer {
         let mut moves = posn.movegen();
         let nmoves = moves.len();
         if nmoves == 0 {
+            if let Some(ref mut ttable) = self.ttable {
+                ttable.insert(posn, Loss, beta, depth)
+            };
             if top_level {
                 return NegamaxMove(None, Loss)
             } else {
                 return NegamaxValue(Loss)
-            }
+            };
         };
         // Set up.
         let mut best_value = Loss;

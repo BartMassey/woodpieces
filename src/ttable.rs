@@ -63,11 +63,6 @@ impl TTable {
     /// Insert a state in the ttable, with all the trimmings.
     pub fn insert(&mut self, posn: &Posn, value: PosnValue,
               beta: PosnValue, depth: usize) {
-        // XXX For now, just don't store beta cutoff entries
-        // in the ttable.
-        if value >= beta {
-            return
-        };
         let start_depth = 2 * posn.move_num + posn.on_move as usize;
         let hash = posn.hash;
         let ttentry = TTEntry {
@@ -89,21 +84,24 @@ impl TTable {
         let hash = posn.hash;
         let mask = ((1<<self.contents.len()) - 1) as usize;
         let i = hash as usize & mask;
-        match self.contents[i] {
-            Some(ttentry) => {
-                if ttentry.hash != hash {
-                    return None
-                };
-                if ttentry.depth < depth {
-                    return None
-                };
-                // Handle beta cutoffs. XXX Is this code right?
-                if ttentry.value >= ttentry.beta && ttentry.beta < beta {
-                    return None
-                };
+        self.contents[i].as_ref().and_then(|ttentry| {
+            let exact = match ttentry.value {
+                Playing(_) => false,
+                _ => true
+            };
+            if ttentry.hash != hash {
+                None
+            } else if exact {
                 Some(ttentry.value)
-            },
-            _ => None
-        }
+            } else if ttentry.depth < depth {
+                None
+            } else if ttentry.value < beta &&
+                ttentry.value >= ttentry.beta {
+                // Handle beta cutoffs. XXX Is this test right?
+                None
+            } else {
+                Some(ttentry.value)
+                }
+        })
     }
 }
