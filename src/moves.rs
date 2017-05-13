@@ -21,9 +21,9 @@ pub struct ParseMoveError(String);
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Loc {
     /// Row.
-    r: usize,
+    pub r: usize,
     /// Column.
-    c: usize
+    pub c: usize
 }
 
 impl Loc {
@@ -85,9 +85,9 @@ impl PartialOrd for Loc {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Move {
     /// Start location of move.
-    start: Loc,
+    pub start: Loc,
     /// End location of move.
-    end: Loc
+    pub end: Loc
 }
 
 impl fmt::Display for Move {

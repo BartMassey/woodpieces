@@ -127,10 +127,12 @@ impl PartialEq for PosnValue {
 
 impl Eq for PosnValue {}
 
-/// Rank values of pieces, in increasing order. This is kind
-/// of gross, but Rust doesn't let us index an array with
-/// the Rank enum directly.
-const RANK_VALUES: [f32; 5] = [1.0, 1.5, 3.0, 4.0, 6.0];
+// XXX This is kind of gross, but Rust doesn't let us index
+// an array with the Rank enum directly.
+
+/// Rank values of pieces, in increasing order. The King has
+/// no defined rank.
+const RANK_VALUES: [f32; NRANKS - 1] = [1.0, 1.5, 3.0, 4.0, 6.0];
 
 impl Piece {
 

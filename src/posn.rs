@@ -84,7 +84,7 @@ impl Posn {
            .....\n\
            PPPPP\n\
            RNBQK\n";
-        posn_str.parse().unwrap()
+        posn_str.parse().expect("invalid initial position")
     }
 
     /// Return a position read from the specified file, or

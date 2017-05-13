@@ -103,6 +103,11 @@ impl Square {
 pub enum Color { White, Black }
 pub use self::Color::*;
 
+// XXX Rust has no way to let us derive this.
+
+/// Number of colors.
+pub const NCOLORS: usize = 2;
+
 impl fmt::Display for Color {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let color = match *self {
@@ -159,15 +164,25 @@ fn lowercase(c: char) -> char {
 pub enum Rank { Pawn, Knight, Bishop, Rook, Queen, King }
 pub use self::Rank::*;
 
-/// XXX This piece of bletchery is because Rust does not allow
-/// directly iterating over the elements of a simple enum.
-/// This is *bad*, but there's nothing obvious to be done.
-const RANKS: [Rank; 6] = [Pawn, Knight, Bishop, Rook, Queen, King];
+// XXX This bletchery is because Rust does not allow
+// directly iterating over the elements of a simple enum,
+// or computing the number of them, etc.
+//
+// This is *bad*, but there's nothing obvious to be done.
+
+/// Number of ranks.
+pub const NRANKS: usize = 6;
+
+/// List of all the ranks.
+const RANKS: [Rank; NRANKS] = [Pawn, Knight, Bishop, Rook, Queen, King];
 
 /// The names of the ranks.
-const RANK_CHARS: [char; 6] = ['p', 'n', 'b', 'r', 'q', 'k'];
+const RANK_CHARS: [char; NRANKS] = ['p', 'n', 'b', 'r', 'q', 'k'];
 
 impl Rank {
+
+    // See http://stackoverflow.com/a/21376984/364875 for 
+    // how to build an iterator over Ranks.
 
     /// Get the rank described by the given character.
     fn from_char(c0: char) -> Result<Rank, DescriptionError> {
