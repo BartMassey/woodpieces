@@ -53,7 +53,7 @@ impl TTable {
     }
     
     /// Insert a state in the ttable, with all the trimmings.
-    fn insert(&mut self, posn: &Posn, value: PosnValue,
+    pub fn insert(&mut self, posn: &Posn, value: PosnValue,
               beta: PosnValue, depth: usize) {
         // XXX For now, just don't store beta cutoff entries
         // in the ttable.
@@ -75,9 +75,9 @@ impl TTable {
     }
 
     /// If posn is in the ttable, return its info.
-    fn lookup(&self, posn: &Posn,
+    pub fn lookup(&self, posn: &Posn,
               beta: PosnValue, depth: usize)
-              -> Option<TTEntry> {
+              -> Option<PosnValue> {
         let hash = posn.hash;
         let mask = ((1<<self.contents.len()) - 1) as usize;
         let i = hash as usize & mask;
@@ -93,7 +93,7 @@ impl TTable {
                 if ttentry.value >= ttentry.beta && ttentry.beta < beta {
                     return None
                 };
-                Some(ttentry)
+                Some(ttentry.value)
             },
             _ => None
         }

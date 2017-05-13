@@ -16,7 +16,6 @@ use std::time::*;
 const WORST_ACCEPTABLE_DRAW: f32 = 2.0;
 
 /// ID player state.
-#[derive(Clone, Copy)]
 pub struct IDPlayer {
     /// Time for each move. If this is not specified,
     /// a heuristic will be used at each move.

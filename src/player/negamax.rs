@@ -8,6 +8,7 @@ use posn::*;
 use moves::*;
 use eval::*;
 use myrng;
+use ttable::*;
 
 use std::cmp::*;
 use std::time::*;
@@ -27,7 +28,6 @@ pub static mut SHUFFLE_MOVES: bool = false;
 pub static mut SHUFFLE_TOP: bool = true;
 
 /// Negamax player state.
-#[derive(Clone, Copy)]
 pub struct NegamaxPlayer {
     /// Search depth.
     pub search_depth: usize,
@@ -41,7 +41,9 @@ pub struct NegamaxPlayer {
     /// Node count of current search.
     pub nodes_searched: usize,
     /// Start time and duration of current search, if ID.
-    pub search_timer: Option<(Instant, Duration)>
+    pub search_timer: Option<(Instant, Duration)>,
+    /// Transposition table if desired.
+    pub ttable: Option<Box<TTable>>
 }
 
 /// Negamax returns a move at top-level and a position value
@@ -61,13 +63,19 @@ impl NegamaxPlayer {
     
     /// Create a new negamax player.
     pub fn new(search_depth: usize, ab: bool, color: Color) -> Self {
+        let ttable = if unsafe{TTABLE_LG_SIZE} > 0 {
+            Some(Box::new(TTable::new()))
+        } else {
+            None
+        };
         NegamaxPlayer {
             search_depth: search_depth,
             ab: ab,
             color: color,
             check_ab: unsafe{CHECK_AB},
             nodes_searched: 0,
-            search_timer: None
+            search_timer: None,
+            ttable: ttable
         }
     }
 
@@ -88,6 +96,15 @@ impl NegamaxPlayer {
         // The top level is "special".
         assert!(depth <= self.search_depth);
         let top_level = depth == self.search_depth;
+        // TTable prune. Note that a top-level prune is
+        // not useful, because there is no move there.
+        if !top_level {
+            if let Some(ref ttable) = self.ttable {
+                if let Some(value) = ttable.lookup(posn, beta, depth) {
+                    return NegamaxValue(value)
+                }
+            }
+        };
         // Depth prune.
         if depth == 0 {
             assert!(!top_level);
@@ -143,7 +160,15 @@ impl NegamaxPlayer {
         };
         // Check ab if required.
         if self.ab && self.check_ab {
-            let mut player = *self;
+            let mut player = NegamaxPlayer {
+                search_depth: self.search_depth,
+                ab: true,
+                color: self.color,
+                check_ab: false,
+                nodes_searched: 0,
+                search_timer: None,
+                ttable: None
+            };
             player.check_ab = false;
             player.search_timer = None;
             let abv =
@@ -165,6 +190,10 @@ impl NegamaxPlayer {
                panic!("check_ab: d {}  abv {}  nmv {}  beta {}\n{}",
                        depth, abv, nmv, beta, posn);
             };
+        };
+        // Save result in ttable.
+        if let Some(ref mut ttable) = self.ttable {
+            ttable.insert(posn, best_value, beta, depth)
         };
         // Report.
         if top_level {
