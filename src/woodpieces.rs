@@ -11,6 +11,7 @@ mod moves;
 mod player;
 mod eval;
 mod myrng;
+mod ttable;
 
 use posn::*;
 use player::*;
@@ -244,6 +245,8 @@ fn usage(opts: &Options) -> ! {
 fn main() {
     // Set up the RNG.
     myrng::seed();
+    // Set up the ttable hash data.
+    ttable::fill_zobrist_table();
     // Parse arguments.
     let args: Vec<String> = env::args().collect();
     let mut opts = Options::new();
