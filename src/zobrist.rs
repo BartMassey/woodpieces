@@ -1,6 +1,6 @@
 // Copyright © 2017 Bart Massey
 
-//! MiniChess transposition tables, with Zobrist keying.
+//! MiniChess Zobrist hashing.
 
 use posn::*;
 use moves::*;

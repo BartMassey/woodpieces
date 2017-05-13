@@ -13,9 +13,6 @@ use std::cmp::Ordering;
 /// answer as full eval (slow).
 pub static mut CHECK_INCREMENTAL_EVAL: bool = false;
 
-/// Control the use of the ttable.
-pub static mut USE_TTABLE: bool = true;
-
 /// Move parsing error.
 #[derive(Debug)]
 pub struct ParseMoveError(String);

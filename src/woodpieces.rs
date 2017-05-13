@@ -12,11 +12,13 @@ mod player;
 mod eval;
 mod myrng;
 mod zobrist;
+mod ttable;
 
 use posn::*;
 use player::*;
 use moves::*;
 use eval::*;
+use ttable::*;
 
 extern crate getopts;
 use getopts::{Options, Matches};
@@ -257,6 +259,9 @@ fn main() {
                 "PLAYER");
     opts.optflag("", "quiet", "do not display game progress");
     opts.optflag("", "posn", "read initial position from stdin");
+    opts.optopt("", "ttable",
+                "use transposition table of size 2**SIZE",
+                "SIZE");
     opts.optflag("", "genmoves", "generate moves for position and exit");
     opts.optflag("", "check-eval", "check incremental eval against full");
     opts.optflag("", "check-ab", "check ab-pruned search against full");
@@ -264,7 +269,6 @@ fn main() {
     opts.optflag("", "no-shuffle-top",
                  "do not shuffle moves to be returned in negamax");
     opts.optflag("", "no-hash", "do not maintain hash (turns off ttable)");
-    opts.optflag("", "no-ttable", "do not use transposition table");
     let matches = match opts.parse(&args[1..]) {
         Ok(m) => m,
         Err(f) => {
@@ -298,14 +302,20 @@ fn main() {
         unsafe{ SHUFFLE_TOP = false };
     };
 
-    // Turn off hashing if desired.
-    if matches.opt_present("no-hash") {
-        unsafe{ USE_HASH = false };
+    // Turn off ttables if desired.
+    if let Some(lg_size_str) = matches.opt_str("ttable") {
+        let lg_size = match lg_size_str.parse() {
+            Ok(s) => s,
+            Err(_) => usage(&opts)
+        };
+        unsafe{ TTABLE_LG_SIZE = lg_size };
     };
 
-    // Turn off ttables if desired.
-    if !unsafe{USE_HASH} || matches.opt_present("no-ttable") {
-        unsafe{ USE_TTABLE = false };
+    // Turn off hashing if desired. This also turns off
+    // ttables, by necessity.
+    if matches.opt_present("no-hash") {
+        unsafe{ TTABLE_LG_SIZE = 0 };
+        unsafe{ USE_HASH = false };
     };
 
     // Get initial position.
