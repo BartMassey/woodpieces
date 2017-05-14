@@ -12,11 +12,6 @@ use moves::*;
 
 use std::time::*;
 
-// If we have discovered a forced draw, and we have a path
-// to a longest draw, take the forced draw if the
-// longest-draw value is less than this.
-const WORST_ACCEPTABLE_DRAW: f32 = 2.0;
-
 /// ID player state.
 pub struct IDPlayer {
     /// Time for each move. If this is not specified,
@@ -84,31 +79,37 @@ impl Player for IDPlayer {
                     last_result = result;
                     depth += 1;
                 },
-                // If we've found a loss, take the previous result,
-                // which is a longest non-loss. Special case:
-                // at depth 1 last_result is no good, so...
-                Loss => if depth > 1 {
-                    return last_result
-                } else {
-                    return result
+                // If we've found a loss, take the previous
+                // result, which is a longest
+                // non-loss. Special case: at depth 1
+                // last_result is no good, so use what we
+                // have.
+                // XXX If we might have hit the ttable, we
+                // kill it and start this depth over to try
+                // to find a long loss. This is gross and
+                // error-prone, but what can you do?
+                Loss => {
+                    if !self.negamax_player.ttable.is_none() {
+                        self.negamax_player.ttable = None;
+                        println!("ttable killed: restarting depth");
+                        continue;
+                    };
+                    if depth > 1 {
+                        return last_result
+                    } else {
+                        return result
+                    };
                 },
                 // If we've found a win, take it.
+                // XXX If the win was from a ttable hit, it
+                // might not be shortest, but we can't throw
+                // the ttable away because we might not be
+                // able to find the win again without it.
+                // So we just have to sometimes take a
+                // longer win.
                 Win => return result,
-                // If we've drawn, we will take the draw if
-                // the last value was bad for us, and
-                // otherwise take the last value, which is
-                // the longest non-draw.
-                Draw => {
-                    if let NextMove(_, Some(lv)) = last_result {
-                        if depth <= 1 || lv < Playing(WORST_ACCEPTABLE_DRAW) {
-                            return result
-                        } else {
-                            return last_result
-                        }
-                    } else {
-                        panic!("id last result failure");
-                    }
-                }
+                // In MiniChess, all draws are the same length.
+                Draw => return result
             };
         }
     }
