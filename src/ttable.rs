@@ -119,7 +119,7 @@ impl TTable {
         self.contents[i].as_ref().and_then(|ttentry| {
             if ttentry.hash != posn.hash {
                 None
-            } else if any_hit || ttentry.value.terminal() {
+            } else if any_hit {
                 Some(ttentry.value)
             } else if ttentry.depth < depth {
                 None
