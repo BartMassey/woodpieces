@@ -115,4 +115,10 @@ impl Posn {
         };
         posn_str.parse()
     }
+
+    /// Return the absolute ply this position sits at in
+    /// the overall game, counting from 0.
+    pub fn ply(&self) -> usize {
+        2 * (self.move_num - 1) + self.on_move as usize
+    }
 }

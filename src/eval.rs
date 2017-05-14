@@ -241,4 +241,13 @@ impl PosnValue {
             Draw => Draw
         }
     }
+
+    /// Indicate whether the given value is final or
+    /// still playing.
+    pub fn terminal(self) -> bool {
+        match self {
+            Playing(_) => false,
+            _ => true
+        }
+    }
 }

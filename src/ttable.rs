@@ -6,10 +6,12 @@
 //! random replacement. Entries are compared only by 64-bit Zobrist key,
 //! so aliasing is theoretically possible.
 //!
-//! XXX Planned features not yet implemented: Searches of
-//! depth 2 or less are not stored in the table. Shallower
-//! entries (reach earlier global depth) will never replace
-//! deeper ones in the table.
+//! Final positions are always saved. Otherwise:
+//! searches of depth 2 or less are not stored in the
+//! table; shallower entries (reach earlier global depth)
+//! will never replace deeper ones in the table; beta cutoff
+//! entries of same global depth with narrower beta window
+//! will never replace ones with wider window.
 
 use posn::*;
 use eval::*;
@@ -21,7 +23,7 @@ use moves::*;
 /// Default ttable size: see `TTable::new()` for details.
 /// XXX Cannot be bigger than 2**31 (2 billion entries)
 /// because Rust doesn't allow indexing a `Vector` with
-/// `u64`.
+/// `u64` and 2**32 does not fit in a `u32`.
 pub static mut TTABLE_LG_SIZE: u32 = 0;
 
 /// A ttable entry. XXX This could be compacted a lot.
@@ -72,7 +74,34 @@ impl TTable {
     /// Insert a state in the ttable, with all the trimmings.
     pub fn insert(&mut self, posn: &Posn, value: PosnValue,
               beta: PosnValue, depth: usize) {
-        let start_depth = 2 * posn.move_num + posn.on_move as usize;
+        let i = self.compute_index(posn);
+        let start_depth = posn.ply();
+        // Always save final positions.
+        if !value.terminal() {
+            if depth <= 2 {
+                return
+            };
+            if let Some(ttentry) = self.contents[i] {
+                // Never overwrite final positions. Always
+                // overwrite hash mismatches.
+                if !ttentry.value.terminal() && ttentry.hash == posn.hash {
+                    let end_depth = start_depth + depth;
+                    let ttentry_end_depth = ttentry.start_depth + ttentry.depth;
+                    // Don't save values that reach less far than
+                    // what we already have.
+                    if ttentry_end_depth > end_depth {
+                        return
+                    };
+                    // Don't save values that disimprove the beta window.
+                    if end_depth == ttentry_end_depth &&
+                        ttentry.value >= ttentry.beta &&
+                        value >= beta &&
+                        ttentry.beta > beta {
+                        return        
+                    };
+                }
+            };
+        };
         let ttentry = TTEntry {
             hash: posn.hash,
             value: value,
@@ -80,7 +109,6 @@ impl TTable {
             depth: depth,
             start_depth: start_depth
         };
-        let i = self.compute_index(posn);
         self.contents[i] = Some(ttentry);
     }
 
@@ -91,15 +119,11 @@ impl TTable {
                   -> Option<PosnValue> {
         let i = self.compute_index(posn);
         self.contents[i].as_ref().and_then(|ttentry| {
-            let exact = match ttentry.value {
-                Playing(_) => false,
-                _ => true
-            };
             if ttentry.hash != posn.hash {
                 None
-            } else if any_hit || exact {
+            } else if any_hit || ttentry.value.terminal() {
                 Some(ttentry.value)
-            } else if ttentry.depth < depth {
+            } else if ttentry.start_depth + ttentry.depth < posn.ply() + depth {
                 None
             } else if ttentry.value < beta &&
                 ttentry.value >= ttentry.beta {
