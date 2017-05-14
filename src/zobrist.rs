@@ -21,12 +21,14 @@ pub fn fill_table() {
         for c in 0..NCOLS {
             for p in 0..NRANKS {
                 for s in 0..NCOLORS {
-                    unsafe{ZOBRIST_TABLE[r][c][p][s] = myrng::random64()};
+                    let v = myrng::random64();
+                    unsafe{ ZOBRIST_TABLE[r][c][p][s] = v };
                 }
             }
         }
     }
-    unsafe{ZOBRIST_SIDE_BLACK = myrng::random64()};
+    let v = myrng::random64();
+    unsafe{ ZOBRIST_SIDE_BLACK = v };
 }
 
 impl Board {
