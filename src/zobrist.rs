@@ -13,6 +13,9 @@ static mut ZOBRIST_TABLE: ZobristTable = [[[[0; NCOLORS]; NRANKS]; NCOLS]; NROWS
 /// We also need a Zobrist key for hashing a position, which includes side-on-move.
 static mut ZOBRIST_SIDE_BLACK: u64 = 0;
 
+/// Fill the Zobrist key table. This needs to be done before
+/// using any of the methods: usually at the beginning of
+/// the program. XXX This is not checked.
 pub fn fill_table() {
     for r in 0..NROWS {
         for c in 0..NCOLS {
