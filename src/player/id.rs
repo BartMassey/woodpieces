@@ -8,6 +8,7 @@ use posn::*;
 use player::*;
 use eval::*;
 use ttable::*;
+use moves::*;
 
 use std::time::*;
 
@@ -57,7 +58,7 @@ impl Player for IDPlayer {
             Some((Instant::now(), search_duration));
         // Iterative-deepen.
         let mut depth = 1;
-        let mut last_result = GameOver(Loss);
+        let mut last_result = NextMove(Move::new(7, 7, 7, 7), Some(Loss));
         loop {
             self.negamax_player.search_depth = depth;
             let negamax_result =
@@ -70,7 +71,10 @@ impl Player for IDPlayer {
                     },
                     NegamaxMove(Some(m), v) => (m, v),
                     NegamaxValue(_) => panic!("id failed to choose a move"),
-                    NegamaxTimeout => return last_result
+                    NegamaxTimeout => {
+                        assert!(depth > 1);
+                        return last_result;
+                    }
                 };
             let result = NextMove(m, Some(v));
             println!("depth {}: {} ({})", depth, m, v);
@@ -81,8 +85,13 @@ impl Player for IDPlayer {
                     depth += 1;
                 },
                 // If we've found a loss, take the previous result,
-                // which is a longest non-loss.
-                Loss => return last_result,
+                // which is a longest non-loss. Special case:
+                // at depth 1 last_result is no good, so...
+                Loss => if depth > 1 {
+                    return last_result
+                } else {
+                    return result
+                },
                 // If we've found a win, take it.
                 Win => return result,
                 // If we've drawn, we will take the draw if
@@ -91,7 +100,7 @@ impl Player for IDPlayer {
                 // the longest non-draw.
                 Draw => {
                     if let NextMove(_, Some(lv)) = last_result {
-                        if lv < Playing(WORST_ACCEPTABLE_DRAW) {
+                        if depth <= 1 || lv < Playing(WORST_ACCEPTABLE_DRAW) {
                             return result
                         } else {
                             return last_result
