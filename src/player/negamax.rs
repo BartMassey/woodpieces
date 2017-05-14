@@ -126,19 +126,21 @@ impl NegamaxPlayer {
         };
         // Order ttable moves first by decreasing score.
         if let Some(ref ttable) = self.ttable {
-            let mut move_values = Vec::with_capacity(moves.len());
-            for ref m in moves {
-                let (_, undo) = posn.make_move(m);
-                let ttval = ttable.lookup(posn, beta, depth, true);
-                posn.unmake_move(m, &undo);
-                move_values.push((ttval, *m))
-            };
-            // Sort move-values in reverse order by value only.
-            move_values.sort_by(|a, b| {
-                b.0.cmp(&a.0)
-            });
-            // Keep just the moves.
-            moves = move_values.iter().map(|mv| mv.1).collect();
+            if depth >= 2 {
+                let mut move_values = Vec::with_capacity(moves.len());
+                for ref m in moves {
+                    let (_, undo) = posn.make_move(m);
+                    let ttval = ttable.lookup(posn, beta, depth, true);
+                    posn.unmake_move(m, &undo);
+                    move_values.push((ttval, *m))
+                };
+                // Sort move-values in reverse order by value only.
+                move_values.sort_by(|a, b| {
+                    b.0.cmp(&a.0)
+                });
+                // Keep just the moves.
+                moves = move_values.iter().map(|mv| mv.1).collect();
+            }
         };
         // The actual search.
         let mut best_value = Loss;
