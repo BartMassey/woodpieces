@@ -6,12 +6,12 @@
 //! random replacement. Entries are compared only by 64-bit Zobrist key,
 //! so aliasing is theoretically possible.
 //!
-//! Final positions are always saved. Otherwise:
-//! searches of depth 2 or less are not stored in the
-//! table; shallower entries (reach earlier global depth)
-//! will never replace deeper ones in the table; beta cutoff
-//! entries of same global depth with narrower beta window
-//! will never replace ones with wider window.
+//! Final positions are always saved. Otherwise: searches of
+//! depth 2 or less are not stored in the table;
+//! shallower-searched entries will never replace
+//! deeper-searched ones in the table; beta cutoff entries
+//! of same global depth with narrower beta window will
+//! never replace ones with wider window.
 
 use posn::*;
 use eval::*;
@@ -85,15 +85,13 @@ impl TTable {
                 // Never overwrite final positions. Always
                 // overwrite hash mismatches.
                 if !ttentry.value.terminal() && ttentry.hash == posn.hash {
-                    let end_depth = start_depth + depth;
-                    let ttentry_end_depth = ttentry.start_depth + ttentry.depth;
                     // Don't save values that reach less far than
                     // what we already have.
-                    if ttentry_end_depth > end_depth {
+                    if ttentry.depth > depth {
                         return
                     };
                     // Don't save values that disimprove the beta window.
-                    if end_depth == ttentry_end_depth &&
+                    if ttentry.depth == depth &&
                         ttentry.value >= ttentry.beta &&
                         value >= beta &&
                         ttentry.beta > beta {
@@ -123,7 +121,7 @@ impl TTable {
                 None
             } else if any_hit || ttentry.value.terminal() {
                 Some(ttentry.value)
-            } else if ttentry.start_depth + ttentry.depth < posn.ply() + depth {
+            } else if ttentry.depth < depth {
                 None
             } else if ttentry.value < beta &&
                 ttentry.value >= ttentry.beta {
@@ -131,7 +129,7 @@ impl TTable {
                 None
             } else {
                 Some(ttentry.value)
-                }
+            }
         })
     }
 
