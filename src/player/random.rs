@@ -27,7 +27,7 @@ impl Player for RandomPlayer {
         let moves = posn.movegen();
         let nmoves = moves.len();
         if nmoves == 0 {
-            return GameOver(Loss)
+            return GameOver(Loss(0))
         };
         // Select a random move.
         let move_number = randint(nmoves);

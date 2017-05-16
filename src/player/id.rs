@@ -8,7 +8,6 @@ use posn::*;
 use player::*;
 use eval::*;
 use ttable::*;
-use moves::*;
 
 use std::time::*;
 
@@ -53,11 +52,11 @@ impl Player for IDPlayer {
             Some((Instant::now(), search_duration));
         // Iterative-deepen.
         let mut depth = 1;
-        let mut last_result = NextMove(Move::new(7, 7, 7, 7), Some(Loss));
+        let mut last_result = None;
         loop {
             self.negamax_player.search_depth = depth;
             let negamax_result =
-                self.negamax_player.negamax(posn, depth, (Loss, Win));
+                self.negamax_player.negamax(posn, depth, (Loss(0), Win(0)));
             let (m, v) =
                 match negamax_result {
                     NegamaxMove(None, v) => {
@@ -68,10 +67,10 @@ impl Player for IDPlayer {
                     NegamaxValue(_) => panic!("id failed to choose a move"),
                     NegamaxTimeout => {
                         assert!(depth > 1);
-                        return last_result;
+                        return last_result.expect("id timeout with no move");
                     }
                 };
-            let result = NextMove(m, Some(v));
+            let result = Some(NextMove(m, Some(v)));
             println!("depth {}: {} ({})", depth, m, v);
             match v {
                 // If we're still going, keep going.
@@ -88,16 +87,16 @@ impl Player for IDPlayer {
                 // kill it and start this depth over to try
                 // to find a long loss. This is gross and
                 // error-prone, but what can you do?
-                Loss => {
+                Loss(_) => {
                     if !self.negamax_player.ttable.is_none() {
                         self.negamax_player.ttable = None;
                         println!("ttable killed: restarting depth");
                         continue;
                     };
                     if depth > 1 {
-                        return last_result
+                        return last_result.expect("id loss with no last move");
                     } else {
-                        return result
+                        return result.expect("id loss with no current move");
                     };
                 },
                 // If we've found a win, take it.
@@ -107,9 +106,9 @@ impl Player for IDPlayer {
                 // able to find the win again without it.
                 // So we just have to sometimes take a
                 // longer win.
-                Win => return result,
+                Win(_) => return result.expect("id win with no current move"),
                 // In MiniChess, all draws are the same length.
-                Draw => return result
+                Draw => return result.expect("id draw with no current move")
             };
         }
     }

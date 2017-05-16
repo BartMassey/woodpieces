@@ -87,8 +87,8 @@ fn play_game(posn: &mut Posn, white: &mut Box<Player>, black: &mut Box<Player>)
     };
     displayln!("{}", posn);
     match result {
-        Win => Some(posn.on_move.opponent()),
-        Loss => Some(posn.on_move),
+        Win(_) => Some(posn.on_move.opponent()),
+        Loss(_) => Some(posn.on_move),
         Draw => None,
         Playing(_) => panic!("game stopped early")
     }

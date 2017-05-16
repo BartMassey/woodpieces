@@ -163,16 +163,16 @@ fn check_ttable_ops() {
     // Set up the position with an open window.
     ttable.insert(&posn, bogus_value, larger_beta, 9);
     // If everything is in-bounds, we're good.
-    let result = ttable.lookup(&posn, Win, 8, false);
+    let result = ttable.lookup(&posn, Win(0), 8, false);
     assert!(result == bogus_result);
     // If lookup beta is small, we're good.
-    let result = ttable.lookup(&posn, Loss, 8, false);
+    let result = ttable.lookup(&posn, Loss(0), 8, false);
     assert!(result == bogus_result);
     // If the depth is too shallow, no good.
-    let result = ttable.lookup(&posn, Loss, 10, false);
+    let result = ttable.lookup(&posn, Loss(0), 10, false);
     assert!(result == None);
     // If the depth is too shallow but we'll take anything, we're good.
-    let result = ttable.lookup(&posn, Loss, 10, true);
+    let result = ttable.lookup(&posn, Loss(0), 10, true);
     assert!(result == bogus_result);
     // Set up the position as barely pruned.
     ttable.delete(&posn);
@@ -187,6 +187,6 @@ fn check_ttable_ops() {
     let capture: Move = "d5-e6".parse().expect("invalid test move");
     let _ = posn.make_move(&capture);
     // We should always miss on this missing position.
-    let result = ttable.lookup(&posn, Loss, 1, true);
+    let result = ttable.lookup(&posn, Loss(0), 1, true);
     assert!(result == None);
 }

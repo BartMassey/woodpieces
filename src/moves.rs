@@ -314,7 +314,7 @@ impl Board {
         let result =
             if let Full(Piece{rank: King, color: dest_color}) = old_dest {
                 assert!(dest_color == on_move.opponent());
-                Win
+                Win(1)
             } else if on_move == Black && move_num >= GAME_LENGTH {
                 Draw
             } else {

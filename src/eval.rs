@@ -12,10 +12,10 @@ use std::cmp::Ordering::*;
 /// Value of current position.
 #[derive(Clone, Copy, Debug)]
 pub enum PosnValue {
-    /// Given side has won.
-    Win,
-    /// Given side has lost.
-    Loss,
+    /// Given side can win in n moves.
+    Win(usize),
+    /// Given side will lose in n moves.
+    Loss(usize),
     /// Game is a definite draw.
     Draw,
     /// Game is still in progress, with given estimated
@@ -27,8 +27,8 @@ pub use self::PosnValue::*;
 impl fmt::Display for PosnValue {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match *self {
-            Win => write!(f, "+"),
-            Loss => write!(f, "-"),
+            Win(n) => write!(f, "+ [{}]", n),
+            Loss(n) => write!(f, "- [{}]", n),
             Draw => write!(f, "="),
             Playing(val) => write!(f, "{:+.2}", val)
         }
@@ -38,20 +38,20 @@ impl fmt::Display for PosnValue {
 impl Ord for PosnValue {
     fn cmp(&self, other: &Self) -> Ordering {
         match *self {
-            Win =>
+            Win(n) =>
                 match *other {
-                    Win => Equal,
+                    Win(m) => m.cmp(&n),
                     _ => Greater
                 },
-            Loss =>
+            Loss(n) =>
                 match *other {
-                    Loss => Equal,
+                    Loss(m) => n.cmp(&m),
                     _ => Less
                 },
             Draw =>
                 match *other {
-                    Win => Less,
-                    Loss => Greater,
+                    Win(_) => Less,
+                    Loss(_) => Greater,
                     Draw => Equal,
                     Playing(ov) =>
                         if ov == 0.0 {
@@ -64,8 +64,8 @@ impl Ord for PosnValue {
                 },
             Playing(sv) =>
                 match *other {
-                    Win => Less,
-                    Loss => Greater,
+                    Win(_) => Less,
+                    Loss(_) => Greater,
                     Draw =>
                         if sv == 0.0 {
                             Equal
@@ -95,8 +95,8 @@ impl PartialOrd for PosnValue {
 
 #[test]
 fn posnvalue_ord_tests() {
-    let values = [Loss, Playing(-1.0), Playing(-0.5), Draw,
-                  Playing(0.5), Playing(1.0), Win];
+    let values = [Loss(1), Loss(2), Playing(-1.0), Playing(-0.5), Draw,
+                  Playing(0.5), Playing(1.0), Win(3), Win(2)];
     for i in 0..values.len() {
         for j in 0..values.len() {
             if i < j {
@@ -176,9 +176,9 @@ impl Board {
         for kc in [White, Black].iter() {
             if !found_kings[*kc as usize] {
                 if on_move == *kc {
-                    return Loss
+                    return Loss(0)
                 } else {
-                    return Win
+                    return Win(0)
                 }
             }
         };
@@ -236,8 +236,8 @@ impl PosnValue {
     pub fn negate(self) -> Self {
         match self {
             Playing(s) => Playing(-s),
-            Win => Loss,
-            Loss => Win,
+            Win(n) => Loss(n),
+            Loss(n) => Win(n),
             Draw => Draw
         }
     }

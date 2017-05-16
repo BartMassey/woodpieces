@@ -220,15 +220,15 @@ impl Player for IMCSPlayer {
                     "W" => {
                         let _ = self.server.expect("231");
                         match self.color {
-                            White => GameOver(Loss),
-                            Black => GameOver(Win)
+                            White => GameOver(Loss(0)),
+                            Black => GameOver(Win(0))
                         }
                     },
                     "B" => {
                         let _ = self.server.expect("232");
                         match self.color {
-                            White => GameOver(Win),
-                            Black => GameOver(Loss)
+                            White => GameOver(Win(0)),
+                            Black => GameOver(Loss(0))
                         }
                     },
                     _ => report_fail!("unknown result report {}", resp)

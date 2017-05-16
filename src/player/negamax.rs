@@ -111,12 +111,12 @@ impl NegamaxPlayer {
         let nmoves = moves.len();
         if nmoves == 0 {
             if let Some(ref mut ttable) = self.ttable {
-                ttable.insert(posn, Loss, beta, depth)
+                ttable.insert(posn, Loss(0), beta, depth)
             };
             if top_level {
-                return NegamaxMove(None, Loss)
+                return NegamaxMove(None, Loss(0))
             } else {
-                return NegamaxValue(Loss)
+                return NegamaxValue(Loss(0))
             };
         };
         // Maybe shuffle the moves.
@@ -143,7 +143,7 @@ impl NegamaxPlayer {
             }
         };
         // The actual search.
-        let mut best_value = Loss;
+        let mut best_value = Loss(0);
         let mut best_move = None;
         for ref m in moves {
             let (posn_value, undo) = posn.make_move(m);
@@ -165,13 +165,13 @@ impl NegamaxPlayer {
             };
             posn.unmake_move(m, &undo);
             alpha = max(alpha, v);
-            if best_value == Loss || v > best_value {
+            if best_value == Loss(0) || v > best_value {
                 best_value = v;
                 if top_level {
                     best_move = Some(*m);
                 };
             };
-            if best_value == Win || (self.ab && alpha >= beta) {
+            if self.ab && alpha >= beta {
                 break;
             };
         };
@@ -189,7 +189,7 @@ impl NegamaxPlayer {
             player.check_ab = false;
             player.search_timer = None;
             let abv =
-                match player.negamax(posn, depth, (Loss, Win)) {
+                match player.negamax(posn, depth, (Loss(0), Win(0))) {
                     NegamaxMove(_, v) => v,
                     NegamaxValue(v) => v,
                     NegamaxTimeout => panic!("unexpected timeout in \
@@ -197,7 +197,7 @@ impl NegamaxPlayer {
                 };
             player.ab = false;
             let nmv =
-                match player.negamax(posn, depth, (Loss, Win)) {
+                match player.negamax(posn, depth, (Loss(0), Win(0))) {
                     NegamaxMove(_, v) => v,
                     NegamaxValue(v) => v,
                     NegamaxTimeout => panic!("unexpected timeout in \
@@ -229,7 +229,7 @@ impl Player for NegamaxPlayer {
     fn select_move(&mut self, posn: &mut Posn) -> MoveResult {
         assert!(posn.on_move == self.color);
         let depth = self.search_depth;
-        match self.negamax(posn, depth, (Loss, Win)) {
+        match self.negamax(posn, depth, (Loss(0), Win(0))) {
             NegamaxMove(None, Playing(_)) =>
                 panic!("game over in nonterminal position"),
             NegamaxMove(None, v) => GameOver(v),
