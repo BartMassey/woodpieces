@@ -13,11 +13,11 @@ This is a work in progress.
 * Performs fixed-depth negamax alpha-beta pruned search.
 * Plays on the Internet Minichess Server.
 * Can do fixed-timer iterative deepening.
-* Has Transposition Tables.
+* Has Transposition Tables with move ordering.
+* Chooses shortest-win longest-loss moves.
 
 Still to do:
 
-* Transposition Table move ordering
 * Opening Book
 * Endgame Database
 

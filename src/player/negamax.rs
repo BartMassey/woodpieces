@@ -208,6 +208,12 @@ impl NegamaxPlayer {
                        depth, abv, nmv, beta, posn);
             };
         };
+        // Adjust length of win or loss.
+        let best_value = match best_value {
+            Win(n) => Win(n + 1),
+            Loss(n) => Loss(n + 1),
+            v => v
+        };
         // Save result in ttable.
         if let Some(ref mut ttable) = self.ttable {
             ttable.insert(posn, best_value, beta, depth)

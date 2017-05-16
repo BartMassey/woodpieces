@@ -179,7 +179,7 @@ impl Board {
             // Get the target square.
             let t = self.squares[r as usize][c as usize];
             // Check whether the move is legal.
-            let make_move =
+            let do_move =
                 match t {
                     Empty => capture_mode != Capture::Only,
                     Full(p) =>
@@ -187,7 +187,7 @@ impl Board {
                         capture_mode != Capture::No
                 };
             // If the move is legal, save it. Otherwise stop.
-            if make_move {
+            if do_move {
                 moves.push(Move::new(r0, c0, r as usize, c as usize))
             }
             // If we have made our one move or run into something, break.
@@ -314,7 +314,7 @@ impl Board {
         let result =
             if let Full(Piece{rank: King, color: dest_color}) = old_dest {
                 assert!(dest_color == on_move.opponent());
-                Win(1)
+                Win(0)
             } else if on_move == Black && move_num >= GAME_LENGTH {
                 Draw
             } else {
