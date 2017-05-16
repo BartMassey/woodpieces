@@ -113,6 +113,22 @@ fn get_player(name: &str, color: Color, analyze: bool) -> Option<Box<Player>> {
         };
         Some(depth)
     };
+    fn parse_remote<'a>(desc: &'a [&'a str])
+                    -> Option<(&'a str, &'a str, &'a str, &'a str)> {
+        if desc.len() < 1 {
+            return None
+        };
+        let mut result = Vec::new();
+        let defaults = ["", "woodpieces", "imcs.svcs.cs.pdx.edu", "3589"];
+        for i in 0..4 {
+            if desc.len() > i {
+                result.push(desc[i])
+            } else {
+                result.push(defaults[i])
+            }
+        };
+        Some((result[0], result[1], result[2], result[3]))
+    };
     match desc[0] {
         "random" => { Some(Box::new(RandomPlayer::new())) },
         "heuristic" => {
@@ -140,22 +156,27 @@ fn get_player(name: &str, color: Color, analyze: bool) -> Option<Box<Player>> {
             Some(Box::new(IDPlayer::new(Some(time), true, color, tt)))
         },
         "offer" => {
-            if desc.len() != 2 {
+            if desc.len() < 2 {
                 return None
             };
-            Some(Box::new(IMCSPlayer::offer(
-                "woodpieces", desc[1],
-                "imcs.svcs.cs.pdx.edu", "3589",
-                color.opponent())))
+            if let Some((pass, name, host, port)) = parse_remote(&desc[1..]) {
+                Some(Box::new(IMCSPlayer::offer(
+                    name, pass, host, port, color.opponent())))
+            } else {
+                None
+            }
         },
         "accept" => {
-            if desc.len() != 3 {
+            if desc.len() < 3 {
                 return None
             };
-            Some(Box::new(IMCSPlayer::accept(
-                "woodpieces", desc[1],
-                "imcs.svcs.cs.pdx.edu", "3589",
-                color.opponent(), desc[2])))
+            let game_id = desc[1];
+            if let Some((pass, name, host, port)) = parse_remote(&desc[2..]) {
+                Some(Box::new(IMCSPlayer::accept(
+                    name, pass, host, port, color.opponent(), game_id)))
+            } else {
+                None
+            }
         },
         _ => None
     }
@@ -236,8 +257,9 @@ fn usage(opts: &Options) -> ! {
                       heuristic\n    \
                       negamax:<depth>\n    \
                       ab:<depth>\n    \
-                      offer:<password>\n    \
-                      accept:<password>:<game-id>\n").unwrap();
+                      offer:<password>[:username[:host[:port]]]\n    \
+                      accept:<game-id>:<password>\
+                      [:username[:host[:port]]]\n").unwrap();
     exit(1);
 }
 
