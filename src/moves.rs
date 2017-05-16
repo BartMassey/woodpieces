@@ -5,9 +5,10 @@
 
 use std::fmt;
 use std::str::FromStr;
+use std::cmp::Ordering;
+
 use posn::*;
 use eval::*;
-use std::cmp::Ordering;
 
 /// When true, verify that incremental eval gives the same
 /// answer as full eval (slow).
@@ -152,72 +153,161 @@ enum Capture {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Undo(Square, Square, PosnValue, u64);
 
-impl Board {
+pub struct IterScan<'a>  {
+    board: &'a Board,
+    on_move: Color,
+    one_step: bool,
+    capture_mode: Capture,
+    r0: usize,
+    c0: usize,
+    dr: isize,
+    dc: isize,
+    r: isize,
+    c: isize,
+    done: bool
+}
+
+impl <'a> IterScan<'a> {
+    /// Create a new iterator over the moves of a scan.
+    fn new(board: &Board, on_move: Color,
+           r0: usize, c0: usize, dr: isize, dc: isize,
+           one_step: bool, capture_mode: Capture)
+           -> IterScan {
+        
+        // Ensure moving one of the right color pieces.
+        assert!(board.squares[r0][c0].color() == Some(on_move));
+        IterScan {
+            board: board,
+            on_move: on_move,
+            one_step: one_step,
+            capture_mode: capture_mode,
+            r0: r0,
+            c0: c0,
+            dr: dr,
+            dc: dc,
+            r: r0 as isize,
+            c: c0 as isize,
+            done: false
+        }
+    }
+}
+
+impl <'a> Iterator for IterScan<'a> {
+    type Item = Move;
 
     /// Move the piece sitting at `r0`,`c0` along the vector
-    /// given by `dr`, `dc`, marking each possible move thus
-    /// obtained. Stop when walking off the board, after one
-    /// step if `one_step` is true, or after dealing with
-    /// possible captures depending on `capture_mode`.
-    /// Found moves are added to the `moves` list.
+    /// given by `dr`, `dc`, returning the next possible
+    /// move thus obtained. Stop when walking off the board,
+    /// after one step if `one_step` is true, or after
+    /// dealing with possible captures depending on
+    /// `capture_mode`.
+    fn next(&mut self) -> Option<Self::Item> {
+        // If we made our last move last time, we are done.
+        if self.done {
+            return None
+        };
+        // Move destination as specified.
+        self.r += self.dr;
+        self.c += self.dc;
+        // Stop if walked off the board.
+        if self.r < 0 || self.r >= NROWS as isize ||
+            self.c < 0 || self.c >= NCOLS as isize {
+            return None
+        };
+        // Get the target square.
+        let t = self.board.squares[self.r as usize][self.c as usize];
+        // Check whether the move is legal.
+        let make_move =
+            match t {
+                Empty => self.capture_mode != Capture::Only,
+                Full(p) =>
+                    p.color == self.on_move.opponent() &&
+                    self.capture_mode != Capture::No
+            };
+        // If the move is return it. Otherwise we are done.
+        if make_move {
+            // If we have made our one move or run into something,
+            // return `None` next time.
+            if self.one_step || t != Empty {
+                self.done = true
+            };
+            Some(Move::new(self.r0, self.c0, self.r as usize, self.c as usize))
+        } else {
+            None
+        }
+    }
+}
+
+struct IterSymscan<'a> {
+    count: usize,
+    scan: IterScan<'a>
+}
+
+impl <'a> IterSymscan<'a> {
+    /// Create a new iterator over the moves of a symscan.
+    fn new(board: &Board, on_move: Color,
+           r0: usize, c0: usize, dr: isize, dc: isize,
+           one_step: bool, capture_mode: Capture)
+           -> IterSymscan {
+        IterSymscan {
+            count: 0,
+            scan: IterScan::new(board, on_move,
+                                r0, c0, dr, dc,
+                                one_step, capture_mode)
+        }
+    }
+}
+        
+impl <'a> Iterator for IterSymscan<'a> {
+    type Item = Move;
+
+    // Scan in each of the four directions obtained
+    // by rotating the starting direction by 90 degrees.
+    // See `scan()`.
+    fn next(&mut self) -> Option<Self::Item> {
+        self.scan.next().or_else(|| {
+            self.count += 1;
+            if self.count >= 4 {
+                assert!(self.count == 4);
+                return None;
+            };
+            self.scan = IterScan::new(
+                self.scan.board, self.scan.on_move,
+                self.scan.r0, self.scan.c0,
+                -self.scan.dc, self.scan.dr,
+                self.scan.one_step, self.scan.capture_mode);
+            self.next()
+        })
+    }
+}
+
+impl Board {
+
+    /// Stub scanner for iter conversion.
     fn scan(&self, on_move: Color, moves: &mut Vec<Move>,
             r0: usize, c0: usize, dr: isize, dc: isize,
             one_step: bool, capture_mode: Capture) {
-        // Ensure moving one of the right color pieces.
-        assert!(self.squares[r0][c0].color() == Some(on_move));
-        // Set up the destination location markers.
-        let mut r = r0 as isize;
-        let mut c = c0 as isize;
-        loop {
-            // Move destination as specified.
-            r += dr;
-            c += dc;
-            // Stop if walked off the board.
-            if r < 0 || r >= NROWS as isize || c < 0 || c >= NCOLS as isize {
-                break
-            };
-            // Get the target square.
-            let t = self.squares[r as usize][c as usize];
-            // Check whether the move is legal.
-            let make_move =
-                match t {
-                    Empty => capture_mode != Capture::Only,
-                    Full(p) =>
-                        p.color == on_move.opponent() &&
-                        capture_mode != Capture::No
-                };
-            // If the move is legal, save it. Otherwise stop.
-            if make_move {
-                moves.push(Move::new(r0, c0, r as usize, c as usize))
-            }
-            // If we have made our one move or run into something, break.
-            if one_step || t != Empty {
-                break
-            };
-        };
+        let scanner =
+            IterScan::new(&self, on_move, r0, c0, dr, dc,
+                          one_step, capture_mode);
+        let mut scan_moves = scanner.collect();
+        moves.append(&mut scan_moves);
     }
 
-    // Scan in the given direction, then rotate three times
-    // by 90 degrees and scan again. See `scan()`.
+    /// Stub symscanner for iter conversion.
     fn symscan(&self, on_move: Color, moves: &mut Vec<Move>,
                r0: usize, c0: usize, dr: isize, dc: isize,
                one_step: bool, capture_mode: Capture) {
-        let mut next_dr = dr;
-        let mut next_dc = dc;
-        for _ in 0..4 {
-            self.scan(on_move, moves, r0, c0,
-                      next_dr, next_dc,
-                      one_step, capture_mode);
-            // This does the 90 degree turn.
-            let tmp = next_dr;
-            next_dr = next_dc;
-            next_dc = -tmp;
-        }
+        let scanner =
+            IterSymscan::new(&self, on_move, r0, c0, dr, dc,
+                             one_step, capture_mode);
+        let mut scan_moves = scanner.collect();
+        moves.append(&mut scan_moves);
     }
 
     /// Generate and return all the legal moves from the
-    /// given position. XXX This should be an iterator, but
-    /// that's really hard.
+    /// given position. This could be an iterator, but
+    /// generating the moves in best to worse order is hard.
     pub fn movegen(&self, on_move: Color) -> Vec<Move> {
         let mut moves = Vec::new();
         // Scan the board for correct-colored pieces to move.
