@@ -5,6 +5,8 @@
 //! designed both for reasonable efficiency and
 //! tutorial value.
 
+#[macro_use]
+mod display;
 mod board;
 mod posn;
 mod moves;
@@ -14,6 +16,7 @@ mod myrng;
 mod zobrist;
 mod ttable;
 
+use display::*;
 use posn::*;
 use player::*;
 use moves::*;
@@ -25,17 +28,6 @@ use getopts::{Options, Matches};
 use std::env;
 use std::process::exit;
 use std::io::{stdin, stderr, Write};
-
-/// If true, display game progress.
-pub static mut DISPLAY_GAME: bool = true;
-
-/// Provide suppressable display to stdout.
-macro_rules! display {
-    ($($a:expr),*) => (if unsafe {DISPLAY_GAME} {print!($($a),*);})
-}
-macro_rules! displayln {
-    ($($a:expr),*) => (if unsafe {DISPLAY_GAME} {println!($($a),*);})
-}
 
 /// Play a game, ddisplaying progress. Return the game
 /// result.
@@ -350,6 +342,7 @@ fn main() {
 
     // Analyze a position.
     if let Some(player_str) = matches.opt_str("analyze") {
+        unsafe{ DISPLAY_GAME = false };
         run_analyze(&mut posn, &opts, &player_str);
         return;
     }

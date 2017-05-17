@@ -4,6 +4,8 @@
 //! Iterative Deepening player. Uses a Negamax player
 //! for the actual negamax.
 
+#[macro_use]
+use display::*;
 use posn::*;
 use player::*;
 use eval::*;
@@ -73,7 +75,7 @@ impl Player for IDPlayer {
                     }
                 };
             let result = Some(NextMove(m, Some(v)));
-            println!("depth {}: {} ({})", depth, m, v);
+            displayln!("depth {}: {} ({})", depth, m, v);
             // If we're done, we're done.
             if v.terminal() {
                 return result.expect("id stopped with no move");
