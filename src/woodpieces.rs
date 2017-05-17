@@ -27,7 +27,9 @@ extern crate getopts;
 use getopts::{Options, Matches};
 use std::env;
 use std::process::exit;
-use std::io::{stdin, stderr, Write};
+use std::io::stderr;
+use std::fs::File;
+use std::io::prelude::*;
 
 /// Play a game, ddisplaying progress. Return the game
 /// result.
@@ -271,8 +273,8 @@ fn main() {
     opts.optopt("", "analyze",
                 "generate moves and analysis for position and exit",
                 "PLAYER");
+    opts.optopt("", "posn", "read initial position", "FILE");
     opts.optflag("", "quiet", "do not display game progress");
-    opts.optflag("", "posn", "read initial position from stdin");
     opts.optopt("", "ttable",
                 "use transposition table of size 2**SIZE",
                 "SIZE");
@@ -333,12 +335,14 @@ fn main() {
     };
 
     // Get initial position.
-    let mut posn = if matches.opt_present("posn") {
-        let mut f = stdin();
-        Posn::read(&mut f).expect("could not read position")
-    } else {
-        Posn::initial()
-    };
+    let mut posn =
+        if let Some(posn_file) = matches.opt_str("posn") {
+            let mut f = File::open(posn_file)
+                .expect("could not open position file");
+            Posn::read(&mut f).expect("could not read position")
+        } else {
+            Posn::initial()
+        };
 
     // Analyze a position.
     if let Some(player_str) = matches.opt_str("analyze") {
