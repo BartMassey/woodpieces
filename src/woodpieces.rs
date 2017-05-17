@@ -31,7 +31,7 @@ use std::io::stderr;
 use std::fs::File;
 use std::io::prelude::*;
 
-/// Play a game, ddisplaying progress. Return the game
+/// Play a game, displaying progress. Return the game
 /// result.
 fn play_game(posn: &mut Posn, white: &mut Box<Player>, black: &mut Box<Player>)
   -> Option<Color> {
@@ -39,12 +39,14 @@ fn play_game(posn: &mut Posn, white: &mut Box<Player>, black: &mut Box<Player>)
     // once, the compiler does not need it to be
     // mutable. Which is weird.
     let result;
+    let mut on_move;
     // Make and display moves until the game is over.
     loop {
         // Display the current position.
         display!("{}", posn);
         // Obtain and display the chosen move.
-        let selection = match posn.on_move {
+        on_move = posn.on_move;
+        let selection = match on_move {
             White => white.select_move(posn),
             Black => black.select_move(posn)
         };
@@ -58,7 +60,7 @@ fn play_game(posn: &mut Posn, white: &mut Box<Player>, black: &mut Box<Player>)
                 displayln!();
                 // Report the move to the other side.
                 // Usually it will be ignored.
-                match posn.on_move {
+                match on_move {
                     White => black.report_move(posn, chosen_move),
                     Black => white.report_move(posn, chosen_move)
                 };
@@ -75,14 +77,15 @@ fn play_game(posn: &mut Posn, white: &mut Box<Player>, black: &mut Box<Player>)
             },
             GameOver(value) => {
                 result = value;
+                displayln!();
                 break;
             }
         };
     };
     displayln!("{}", posn);
     match result {
-        Win(_) => Some(posn.on_move.opponent()),
-        Loss(_) => Some(posn.on_move),
+        Win(_) => Some(on_move),
+        Loss(_) => Some(on_move.opponent()),
         Draw => None,
         Playing(_) => panic!("game stopped early")
     }
