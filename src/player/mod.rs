@@ -4,11 +4,13 @@
 //! Player interface.
 
 /// The players.
+mod human;
 mod random;
 mod negamax;
 mod imcs;
 mod id;
 
+pub use self::human::*;
 pub use self::random::*;
 pub use self::negamax::*;
 pub use self::negamax::NegamaxResult::*;

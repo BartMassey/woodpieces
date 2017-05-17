@@ -130,6 +130,7 @@ fn get_player(name: &str, color: Color, analyze: bool) -> Option<Box<Player>> {
         Some((result[0], result[1], result[2], result[3]))
     };
     match desc[0] {
+        "human" => { Some(Box::new(HumanPlayer::new())) },
         "random" => { Some(Box::new(RandomPlayer::new())) },
         "heuristic" => {
             Some(Box::new(NegamaxPlayer::new(1, false, color, None)))
@@ -253,6 +254,7 @@ fn usage(opts: &Options) -> ! {
     let brief = format!("woodpieces: usage: woodpieces [options]");
     write!(stderr(), "{}", opts.usage(&brief)).unwrap();
     write!(stderr(), "\nAvailable Players:\n    \
+                      human\n    \
                       random\n    \
                       heuristic\n    \
                       negamax:<depth>\n    \

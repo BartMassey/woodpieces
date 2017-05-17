@@ -1,0 +1,55 @@
+// Wooden Pieces
+// Copyright © 2017 Bart Massey
+
+//! Human "player".
+
+use std::io::{stdin, stdout, Write};
+
+use posn::*;
+use player::*;
+use eval::*;
+
+/// The human player has no state.
+pub struct HumanPlayer {}
+
+impl HumanPlayer {
+    
+    /// Create a new human player.
+    pub fn new() -> Self {
+        HumanPlayer {}
+    }
+}
+        
+impl Player for HumanPlayer {
+
+    /// Humanly select a move.
+    fn select_move(&mut self, posn: &mut Posn) -> MoveResult {
+        // Generate the moves, losing if there aren't any.
+        let moves = posn.movegen();
+        let nmoves = moves.len();
+        if nmoves == 0 {
+            return GameOver(Loss(0))
+        };
+        // Prompt for a move until a legal one is obtained,
+        // then return it.
+        let mut move_string = String::new();
+        loop {
+            print!("> ");
+            stdout().flush().unwrap();
+            stdin().read_line(&mut move_string)
+                .expect("could not read from input");
+            let move_str = move_string.trim();
+            if move_str == "resign" {
+                return GameOver(Loss(0))
+            };
+            for m in &moves {
+                if m.to_string() == move_str {
+                    return NextMove(*m, None)
+                }
+            };
+            println!("illegal or invalid move");
+            println!();
+            println!("{}", posn);
+        }
+    }
+}
