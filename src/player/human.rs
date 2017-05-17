@@ -32,15 +32,23 @@ impl Player for HumanPlayer {
         };
         // Prompt for a move until a legal one is obtained,
         // then return it.
-        let mut move_string = String::new();
         loop {
             print!("> ");
             stdout().flush().unwrap();
+            let mut move_string = String::new();
             stdin().read_line(&mut move_string)
                 .expect("could not read from input");
             let move_str = move_string.trim();
             if move_str == "resign" {
                 return GameOver(Loss(0))
+            };
+            if move_str == "moves" {
+                for m in &moves {
+                    println!("{}", m);
+                };
+                println!();
+                println!("{}", posn);
+                continue;
             };
             for m in &moves {
                 if m.to_string() == move_str {
