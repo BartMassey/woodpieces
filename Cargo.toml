@@ -14,3 +14,7 @@ debug = true
 [[bin]]
 name = "woodpieces"
 path = "src/woodpieces.rs"
+
+[[bin]]
+name = "endgame"
+path = "src/endgame.rs"

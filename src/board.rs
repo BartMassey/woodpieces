@@ -245,7 +245,7 @@ pub const NCOLS: usize = 5;
 pub type BoardArray = [[Square; NCOLS]; NROWS];
 
 /// Board structure.
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Board {
     pub squares: BoardArray
 }
@@ -299,5 +299,20 @@ impl FromStr for Board {
         };
         // Return the board.
         Ok(board)
+    }
+}
+
+impl Board {
+
+    /// Return the initial board for an official game.
+    pub fn initial() -> Board {
+        let board_str =
+          "kqbnr\n\
+           ppppp\n\
+           .....\n\
+           .....\n\
+           PPPPP\n\
+           RNBQK\n";
+        board_str.parse().expect("invalid initial board")
     }
 }

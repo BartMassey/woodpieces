@@ -64,11 +64,19 @@ impl FromStr for Posn {
         let rows_strs: Vec<&str> = rows.collect();
         let board_str = rows_strs.join("\n");
         let board: Board = try!(board_str.parse());
+        Ok(Posn::new(on_move, move_num, &board))
+    }
+}
+
+impl Posn {
+
+    /// Fill out the "extra" fields of a position record.
+    pub fn new(on_move: Color, move_num: usize, board: &Board) -> Posn {
         // Build the position.
         let mut posn = Posn {
             move_num: move_num,
             on_move: on_move,
-            board: board,
+            board: (*board).clone(),
             posn_value: Draw,
             hash: 0
         };
@@ -80,23 +88,13 @@ impl FromStr for Posn {
                 0
             };
         // Return the completed position.
-        Ok(posn)
+        posn
     }
-}
-
-impl Posn {
 
     /// Return the initial position for an official game.
     pub fn initial() -> Posn {
-        let posn_str =
-          "1 W\n\
-           kqbnr\n\
-           ppppp\n\
-           .....\n\
-           .....\n\
-           PPPPP\n\
-           RNBQK\n";
-        posn_str.parse().expect("invalid initial position")
+        let board = Board::initial();
+        Posn::new(White, 1, &board)
     }
 
     /// Return a position read from the specified file, or
