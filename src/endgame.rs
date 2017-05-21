@@ -25,6 +25,9 @@ use multiset::*;
 use std::collections::*;
 #[cfg(test)]
 use std::iter::FromIterator;
+use std::env::args;
+use std::io::{Write, stderr};
+use std::process::exit;
 
 impl Board {
     /// Flip the board and change the piece colors to get
@@ -144,6 +147,40 @@ fn place_all_count() {
     place_and_check(pieces, 15 * 29 * 28);
 }
 
+fn usage() -> ! {
+    writeln!(stderr(), "endgame: usage: endgame <piece-list>")
+        .expect("error writing usage");
+    exit(1);
+}
+
+fn make_pieces(desc: &str) -> HashMultiSet<Piece> {
+    let mut result = HashMultiSet::new();
+    for piece_char in desc.chars() {
+        let piece = match piece_char.to_string().parse() {
+            Ok(c) => c,
+            Err(_) => usage()
+        };
+        result.insert(piece);
+    };
+    for piece_char in ['K', 'k'].iter() {
+        let piece = piece_char.to_string().parse().unwrap();
+        let n = result.count_of(piece);
+        if n > 1 {
+            usage();
+        };
+        if n == 0 {
+            result.insert(piece)
+        };
+    };
+    result
+}
+
 pub fn main() {
-    
+    let argv: Vec<String> = args().collect();
+    if argv.len() != 2 {
+        usage();
+    };
+    let pieces = make_pieces(&argv[1]);
+    let posns = place_all(pieces);
+    println!("{}", posns.len());
 }
