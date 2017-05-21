@@ -1,0 +1,41 @@
+%ident T P P' s s' n
+%ident open next_open loss win max_loss successors pieces v none
+%keyword not or true false break continue assert
+To build a tablebase T "for" a collection P of "pieces",
+given tablebases T[P'] "for" all subcollections P' of P
+such that P' < P:
+    T <- empty
+    open <- set of states corresponding "to"
+            all arrangements of P on the board
+    while open =/= emptyset
+        next_open <- emptyset
+        for s in open
+            assert s is not in T
+            if s is final
+                assert s is a loss
+                T[s] <- loss(0)
+                insert opponent predecessors of s
+                  not in T into next_open
+                continue
+            loss <- true
+            max_loss <- none
+            for s' in successors of s
+                if s' in T or pieces(s') in some P'
+                    v <- opponent value of s' from T "or" P'
+                    if v = win(n)
+                        loss <- false
+                        T[s] = best of T[s], win(n + 1)
+                        insert opponent predecessors of s
+                          not in T into next_open
+                        continue
+                    if v = loss(n)
+                        max_loss <- best of max_loss, loss(n+1)
+                        continue
+                loss <- false
+            if loss
+                assert max_loss =/= none
+                T[s] = loss(max_loss)
+                insert opponent predecessors of s
+                  not in T into next_open
+        open <- next_open
+    return T
