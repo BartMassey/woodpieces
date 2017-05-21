@@ -23,6 +23,8 @@ extern crate multiset;
 use multiset::*;
 
 use std::collections::*;
+#[cfg(test)]
+use std::iter::FromIterator;
 
 impl Board {
     /// Flip the board and change the piece colors to get
@@ -63,22 +65,85 @@ impl Board {
         };
         result
     }
+
+    /// Insert all the subpositions created by
+    /// placing all pieces in the given collection
+    /// at all possible positions on the board.
+    fn place_pieces(&mut self, pieces: &mut HashMultiSet<Piece>,
+                    posns: &mut HashSet<Board>) {
+        // Base case: if no pieces remain, we save a position.
+        let next_piece = match pieces.distinct_elements().next() {
+            None => {
+                assert!(!posns.contains(self));
+                posns.insert(self.clone());
+                return;
+            },
+            Some(piece) => *piece
+        };
+        // Recursive case: put the piece everywhere. If
+        // we run into another of the same piece, we end
+        // the loop to take things in lexicographic order
+        // and break symmetries.
+        pieces.remove(next_piece);
+        for r in 0..NROWS {
+            for c in 0..NCOLS {
+                match self.squares[r][c] {
+                    Empty => {
+                        self.squares[r][c] = Full(next_piece);
+                        self.place_pieces(pieces, posns);
+                        self.squares[r][c] = Empty;
+                    },
+                    Full(piece) => {
+                        if piece == next_piece {
+                            pieces.insert(next_piece);
+                            return;
+                        }
+                    }
+                }
+            }
+        };
+        pieces.insert(next_piece);
+    }
+}
+
+/// Given a collection of pieces to place, place each of
+/// them in all possible locations, and return the resulting
+/// set of all positions. Care is taken to avoid repeating
+/// positions through piece symmetry: although the set would
+/// take care of it we don't want to spend the time.
+fn place_all(pieces: HashMultiSet<Piece>) -> HashSet<Board> {
+    let mut board = Board::empty();
+    let mut pieces = pieces.clone();
+    let mut posns = HashSet::new();
+    board.place_pieces(&mut pieces, &mut posns);
+    posns
+}
+
+/// Test that we get the right number of placements
+/// in an interesting case.
+#[test]
+fn place_all_count() {
+    fn place_and_check(pieces: Vec<Piece>, count: usize) {
+        let pieces: HashMultiSet<Piece> =
+            FromIterator::from_iter(pieces);
+        let posns = place_all(pieces);
+        assert!(posns.len() == count);
+    }
+
+    // 30 * 29 / 2 P placements, 28 K placements
+    let pieces = vec![
+        Piece{color: White, rank: King},
+        Piece{color: White, rank: Pawn},
+        Piece{color: White, rank: Pawn}];
+    place_and_check(pieces, 15 * 29 * 28);
+    // Order shouldn't matter
+    let pieces = vec![
+        Piece{color: White, rank: Pawn},
+        Piece{color: White, rank: King},
+        Piece{color: White, rank: Pawn}];
+    place_and_check(pieces, 15 * 29 * 28);
 }
 
 pub fn main() {
-    let mut posns = HashSet::new();
-    let board = Board::initial();
-    for m in &board.movegen(White) {
-        let mut next_board = board.clone();
-        let _ = next_board.make_move(White, 1, m, 0);
-        next_board.flip();
-        posns.insert(next_board);
-    };
-    for p in &posns {
-        println!("{}", p)
-    };
-    let pieces = board.pieces();
-    for piece in pieces.distinct_elements() {
-        println!("{} ({})", piece, pieces.count_of(*piece))
-    };
+    
 }
