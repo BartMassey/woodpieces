@@ -1,4 +1,4 @@
-// Wooden Pieces
+// Wood Pieces
 // Copyright © 2017 Bart Massey
 
 //! Display macros with controlling variable.

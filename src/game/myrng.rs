@@ -1,4 +1,4 @@
-// Wooden Pieces
+// Wood Pieces
 // Copyright © 2017 Bart Massey
 
 //! Global random numbers. Terrible LCG PRNG because Rust

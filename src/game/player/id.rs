@@ -1,4 +1,4 @@
-// Wooden Pieces
+// Wood Pieces
 // Copyright © 2017 Bart Massey
 
 //! Iterative Deepening player. Uses a Negamax player
