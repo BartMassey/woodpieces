@@ -45,7 +45,7 @@ impl From<ParseIntError> for DescriptionError {
 }
 
 /// Squares.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Square {
     Empty,
     Full(Piece)
@@ -99,7 +99,7 @@ impl Square {
 /// Sides / colors. It is important that `White` is first,
 /// since White moves first and this is exploited for array
 /// indexing.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Color { White, Black }
 pub use self::Color::*;
 
@@ -160,7 +160,7 @@ fn lowercase(c: char) -> char {
 }
 
 /// Ranks.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Rank { Pawn, Knight, Bishop, Rook, Queen, King }
 pub use self::Rank::*;
 
@@ -198,7 +198,7 @@ impl Rank {
 }
 
 /// Pieces.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Piece {
     pub color: Color,
     pub rank: Rank
@@ -245,7 +245,7 @@ pub const NCOLS: usize = 5;
 pub type BoardArray = [[Square; NCOLS]; NROWS];
 
 /// Board structure.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Board {
     pub squares: BoardArray
 }
@@ -314,5 +314,10 @@ impl Board {
            PPPPP\n\
            RNBQK\n";
         board_str.parse().expect("invalid initial board")
+    }
+
+    /// Return an empty board.
+    pub fn empty() -> Board {
+        Board{squares: [[Empty; NCOLS]; NROWS]}
     }
 }

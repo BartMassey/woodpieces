@@ -19,6 +19,11 @@
 pub mod game;
 pub use game::*;
 
+extern crate multiset;
+use multiset::*;
+
+use std::collections::*;
+
 impl Board {
     /// Flip the board and change the piece colors to get
     /// an equivalent board with the other side on move.
@@ -46,10 +51,34 @@ impl Board {
             };
         };
     }
+
+    pub fn pieces(&self) -> HashMultiSet<Piece> {
+        let mut result = HashMultiSet::new();
+        for r in 0..NROWS {
+            for c in 0..NCOLS {
+                if let Full(piece) = self.squares[r][c] {
+                    result.insert(piece)
+                }
+            }
+        };
+        result
+    }
 }
 
 pub fn main() {
-    let mut board = Board::initial();
-    board.flip();
-    println!("{}", board);
+    let mut posns = HashSet::new();
+    let board = Board::initial();
+    for m in &board.movegen(White) {
+        let mut next_board = board.clone();
+        let _ = next_board.make_move(White, 1, m, 0);
+        next_board.flip();
+        posns.insert(next_board);
+    };
+    for p in &posns {
+        println!("{}", p)
+    };
+    let pieces = board.pieces();
+    for piece in pieces.distinct_elements() {
+        println!("{} ({})", piece, pieces.count_of(*piece))
+    };
 }
