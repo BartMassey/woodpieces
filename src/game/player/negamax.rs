@@ -4,6 +4,7 @@
 //! Negamax player.
 
 use player::*;
+use board::*;
 use posn::*;
 use moves::*;
 use eval::*;

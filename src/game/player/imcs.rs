@@ -5,6 +5,7 @@
 //! <http://codereview.stackexchange.com/questions/110073/>
 //! from which this code liberally borrows.
 
+use board::*;
 use posn::*;
 use player::*;
 use eval::*;

@@ -1,27 +1,13 @@
-// Wooden Pieces
+// Wood Pieces
 // Copyright © 2017 Bart Massey
 
-//! Wooden Pieces is a Rustic Minichess program
+//! Wood Pieces is a Rustic Minichess program
 //! designed both for reasonable efficiency and
 //! tutorial value.
 
 #[macro_use]
-mod display;
-mod board;
-mod posn;
-mod moves;
-mod player;
-mod eval;
-mod myrng;
-mod zobrist;
-mod ttable;
-
-use display::*;
-use posn::*;
-use player::*;
-use moves::*;
-use eval::*;
-use ttable::*;
+pub mod game;
+pub use game::*;
 
 extern crate getopts;
 use getopts::{Options, Matches};

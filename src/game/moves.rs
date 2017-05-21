@@ -6,6 +6,7 @@
 use std::fmt;
 use std::str::FromStr;
 use posn::*;
+use board::*;
 use eval::*;
 use std::cmp::Ordering;
 

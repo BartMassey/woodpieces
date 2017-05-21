@@ -15,9 +15,9 @@
 //! there is no need for a single-king tablebase. Start by
 //! building the two-kings tablebase.
 
-mod board;
-
-use board::*;
+#[macro_use]
+pub mod game;
+pub use game::*;
 
 impl Board {
     /// Flip the board and change the piece colors to get

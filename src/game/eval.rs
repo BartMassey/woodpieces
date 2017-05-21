@@ -3,6 +3,7 @@
 
 //! Position evaluation, both full and incremental.
 
+use board::*;
 use posn::*;
 
 use std::fmt;

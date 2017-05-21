@@ -6,6 +6,7 @@
 
 #[macro_use]
 use display::*;
+use board::*;
 use posn::*;
 use player::*;
 use eval::*;

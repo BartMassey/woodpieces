@@ -7,7 +7,7 @@ use std::fmt;
 use std::str::{FromStr, from_utf8};
 use std::io::Read;
 
-pub use board::*;
+use board::*;
 use eval::*;
 
 /// Number of moves in a complete game.

@@ -2,6 +2,7 @@
 
 //! MiniChess Zobrist hashing.
 
+use board::*;
 use posn::*;
 use moves::*;
 use myrng;
