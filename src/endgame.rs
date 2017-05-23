@@ -147,12 +147,16 @@ fn place_all_count() {
     place_and_check(pieces, 15 * 29 * 28);
 }
 
+/// Report bad usage and exit.
 fn usage() -> ! {
     writeln!(stderr(), "endgame: usage: endgame <piece-list>")
         .expect("error writing usage");
     exit(1);
 }
 
+/// Turn the given piece description string
+/// into a collection of pieces containing exactly
+/// one K and one k.
 fn make_pieces(desc: &str) -> HashMultiSet<Piece> {
     let mut result = HashMultiSet::new();
     for piece_char in desc.chars() {
@@ -173,6 +177,58 @@ fn make_pieces(desc: &str) -> HashMultiSet<Piece> {
         };
     };
     result
+}
+
+#[derive(Clone, Copy, PartialOrd, Ord, PartialEq, Eq, Hash)]
+enum BoardValue {
+    Loss(usize),
+    Win(usize)
+}
+
+/// Build and return an endgame tablebase for the given
+/// collection of pieces.
+fn build_tablebase(pieces: HashMultiSet<Piece>) -> HashMap<Board, BoardValue> {
+    // XXX For now, just the Kk case.
+    assert!(pieces.total_elements() == 2);
+    let mut tb = HashMap::new();
+    let mut open = place_all(pieces);
+    while !open.is_empty() {
+        let mut next_open = HashSet::new();
+        let close_state = |s| {
+            for um in s.gen_unmoves() {
+                let mut us = s.clone();
+                us.make_unmove(um);
+                us.flip();
+                if !tb.contains_key(&us) {
+                    next_open.insert(us)
+                };
+            };
+        };
+        for s in open {
+            assert!(!tb.contains_key(&s));
+            let moves = s.genmoves();
+            if moves.len() == 0 {
+                tb.insert(s, BoardValue::Loss(0));
+                close_state(s);
+                continue;
+            };
+            let mut loss = true;
+            let mut max_loss = None;
+            for m in &s.genmoves() {
+                let mut ms = s.clone();
+                let undo = ms.make_move(White, 1, m);
+                ms.flip();
+                if undo.old_dest != Empty {
+                    // XXX deal with captures.
+                    panic!("no endgame captures yet");
+                }
+                if tb.contains_key(&ms) {
+                    
+                }
+            }
+        }
+    };
+    tb
 }
 
 pub fn main() {
