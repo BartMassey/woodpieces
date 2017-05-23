@@ -151,7 +151,17 @@ enum Capture {
 
 /// Move undo information for `unmake_move()`.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct Undo(Square, Square, PosnValue, u64);
+pub struct Undo {
+    /// Prior source square.
+    source: Square,
+    /// Prior destination square.
+    dest: Square,
+    /// Prior position value. Overloaded in `Board::make_move()`
+    /// to communicate move result.
+    value: PosnValue,
+    /// Prior hash.
+    hash: u64
+}
 
 impl Board {
 
@@ -331,16 +341,16 @@ impl Board {
             };
         self.squares[rs][cs] = Empty;
         self.squares[re][ce] = dest;
-        Undo(old_source, old_dest, result, new_hash)
+        Undo{source: old_source, dest: old_dest,
+             value: result, hash: new_hash}
     }
         
     pub fn unmake_move(&mut self, m: &Move, putback: &Undo) {
         // Destructure the move and undo information.
         let ((rs, cs), (re, ce)) = m.coords();
-        let &Undo(source, dest, _, _) = putback;
         // Put the source and destination squares back.
-        self.squares[rs][cs] = source;
-        self.squares[re][ce] = dest;
+        self.squares[rs][cs] = putback.source;
+        self.squares[re][ce] = putback.dest;
     }
 
 }
@@ -354,17 +364,18 @@ impl Posn {
 
     /// Apply the given move to the position.
     pub fn make_move(&mut self, m: &Move) -> (PosnValue, Undo) {
-        let Undo(old_source, old_dest, move_value, hash) =
+        let putback =
             self.board.make_move(self.on_move, self.move_num, m, self.hash);
-        let undo = Undo(old_source, old_dest, self.posn_value, self.hash);
+        let undo = Undo{source: putback.source, dest: putback.dest,
+                        value: self.posn_value, hash: self.hash};
         self.hash =
             if unsafe{USE_HASH} {
-                self.zobrist_side_change_hash(hash)
+                self.zobrist_side_change_hash(putback.hash)
             } else {
                 0
             };
         // Adjust the position value as needed.
-        let adj_v = match move_value {
+        let adj_v = match putback.value {
             Playing(v) => {
                 if let Playing(ov) = self.posn_value {
                     Playing(ov + v)
@@ -393,7 +404,7 @@ impl Posn {
                                self.posn_value, val, self));
             };
         };
-        (move_value, undo)
+        (putback.value, undo)
     }
 
     /// Undo the given move using its coordinates and
@@ -402,9 +413,8 @@ impl Posn {
         // Undo the board.
         self.board.unmake_move(m, putback);
         // Repair the position value.
-        let &Undo(_, _, posn_value, hash) = putback;
-        self.posn_value = posn_value;
-        self.hash = hash;
+        self.posn_value = putback.value;
+        self.hash = putback.hash;
         // Flip the side back and undo the move number
         // update.
         match self.on_move {
