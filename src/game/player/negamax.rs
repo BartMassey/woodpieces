@@ -79,7 +79,7 @@ impl NegamaxPlayer {
     /// Return the negamax value of the given position,
     /// pruned at the given depth.
     pub fn negamax(&mut self, posn: &mut Posn, depth: usize,
-                   (mut alpha, beta): (PosnValue, PosnValue))
+                   (alpha, beta): (PosnValue, PosnValue))
                    -> NegamaxResult {
         self.nodes_searched += 1;
         // Check for timeout.
@@ -106,6 +106,42 @@ impl NegamaxPlayer {
         if depth == 0 {
             assert!(!top_level);
             return NegamaxValue(posn.posn_value)
+        };
+        // Check ab if required.
+        if self.ab && self.check_ab {
+            let mut player = NegamaxPlayer {
+                search_depth: self.search_depth,
+                ab: true,
+                color: self.color,
+                check_ab: false,
+                nodes_searched: 0,
+                search_timer: None,
+                ttable: None
+            };
+            player.check_ab = false;
+            player.search_timer = None;
+            let abv =
+                match player.negamax(posn, depth, (alpha, beta)) {
+                    NegamaxMove(_, v) => v,
+                    NegamaxValue(v) => v,
+                    NegamaxTimeout => panic!("unexpected timeout in \
+                                              check_ab abv")
+                };
+            player.ab = false;
+            let nmv =
+                match player.negamax(posn, depth, (Loss(0), Win(0))) {
+                    NegamaxMove(_, v) => v,
+                    NegamaxValue(v) => v,
+                    NegamaxTimeout => panic!("unexpected timeout in \
+                                              check_ab nmv")
+                };
+            if abv != nmv &&
+                (abv < beta || abv > nmv) &&
+                (abv >= alpha || abv < nmv) {
+               panic!("check_ab: d {}  abv {}  nmv {}  \
+                       alpha {}  beta {}\n{}",
+                       depth, abv, nmv, alpha, beta, posn);
+            };
         };
         // Generate the moves, losing if there aren't any.
         let mut moves = posn.movegen();
@@ -150,9 +186,10 @@ impl NegamaxPlayer {
             let (posn_value, undo) = posn.make_move(m);
             let v = match posn_value {
                 Playing(_) => {
+                    let alpha_m = best_value.negate();
+                    let beta_m = beta.negate();
                     let v_opp =
-                        self.negamax(posn, depth - 1,
-                                     (beta.negate(), alpha.negate()));
+                        self.negamax(posn, depth - 1, (beta_m, alpha_m));
                     match v_opp {
                         NegamaxValue(v) => v.negate(),
                         NegamaxTimeout => {
@@ -165,48 +202,14 @@ impl NegamaxPlayer {
                 final_value => final_value
             };
             posn.unmake_move(m, &undo);
-            alpha = max(alpha, v);
             if best_value == Loss(0) || v > best_value {
                 best_value = v;
                 if top_level {
                     best_move = Some(*m);
                 };
-            };
-            if self.ab && alpha >= beta {
-                break;
-            };
-        };
-        // Check ab if required.
-        if self.ab && self.check_ab {
-            let mut player = NegamaxPlayer {
-                search_depth: self.search_depth,
-                ab: true,
-                color: self.color,
-                check_ab: false,
-                nodes_searched: 0,
-                search_timer: None,
-                ttable: None
-            };
-            player.check_ab = false;
-            player.search_timer = None;
-            let abv =
-                match player.negamax(posn, depth, (Loss(0), Win(0))) {
-                    NegamaxMove(_, v) => v,
-                    NegamaxValue(v) => v,
-                    NegamaxTimeout => panic!("unexpected timeout in \
-                                              check_ab abv")
+                if self.ab && best_value >= beta {
+                    break;
                 };
-            player.ab = false;
-            let nmv =
-                match player.negamax(posn, depth, (Loss(0), Win(0))) {
-                    NegamaxMove(_, v) => v,
-                    NegamaxValue(v) => v,
-                    NegamaxTimeout => panic!("unexpected timeout in \
-                                              check_ab nmv")
-                };
-            if abv != nmv {
-               panic!("check_ab: d {}  abv {}  nmv {}  beta {}\n{}",
-                       depth, abv, nmv, beta, posn);
             };
         };
         // Adjust length of win or loss.
