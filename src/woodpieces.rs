@@ -223,8 +223,15 @@ fn run_analyze(posn: &mut Posn, opts: &Options, player_str: &str) {
             },
             final_value => final_value.negate()
         };
+        // Adjust terminal values for being
+        // one move down.
+        let adj_value = match value {
+            Loss(n) => Loss(n + 1),
+            Win(n) => Win(n + 1),
+            v => v
+        };
         posn.unmake_move(m, &undo);
-        results.push((value, *m));
+        results.push((adj_value, *m));
     };
     results.sort();
     print!("{}", posn);
