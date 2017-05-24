@@ -112,7 +112,7 @@ impl NegamaxPlayer {
         let nmoves = moves.len();
         if nmoves == 0 {
             if let Some(ref mut ttable) = self.ttable {
-                ttable.insert(posn, Loss(0), beta, depth)
+                ttable.insert(posn, Loss(0), alpha, beta, depth)
             };
             if top_level {
                 return NegamaxMove(None, Loss(0))
@@ -217,7 +217,7 @@ impl NegamaxPlayer {
         };
         // Save result in ttable.
         if let Some(ref mut ttable) = self.ttable {
-            ttable.insert(posn, best_value, beta, depth)
+            ttable.insert(posn, best_value, alpha, beta, depth)
         };
         // Report.
         if top_level {

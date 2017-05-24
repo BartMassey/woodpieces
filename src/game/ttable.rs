@@ -73,7 +73,12 @@ impl TTable {
 
     /// Insert a state in the ttable, with all the trimmings.
     pub fn insert(&mut self, posn: &Posn, value: PosnValue,
-              beta: PosnValue, depth: usize) {
+                  alpha: PosnValue, beta: PosnValue,
+                  depth: usize) {
+        // Don't save underestimates, because it is dangerous.
+        if value < alpha {
+            return
+        }
         let i = self.compute_index(posn);
         let start_depth = posn.ply();
         // Always save final positions.
@@ -112,8 +117,8 @@ impl TTable {
 
     /// If posn is in the ttable, return its info.
     pub fn lookup(&self, posn: &Posn,
-                  beta: PosnValue, depth: usize,
-                  any_hit: bool)
+                  beta: PosnValue,
+                  depth: usize, any_hit: bool)
                   -> Option<PosnValue> {
         let i = self.compute_index(posn);
         self.contents[i].as_ref().and_then(|ttentry| {
@@ -123,12 +128,11 @@ impl TTable {
                 Some(ttentry.value)
             } else if ttentry.depth < depth {
                 None
-            } else if ttentry.value < beta &&
-                ttentry.value >= ttentry.beta {
-                // Handle beta cutoffs. XXX Is this test right?
-                None
-            } else {
+            } else if ttentry.value < ttentry.beta ||
+                      ttentry.value >= beta {
                 Some(ttentry.value)
+            } else {
+                None
             }
         })
     }
@@ -156,12 +160,13 @@ fn check_ttable_ops() {
     unsafe{ TTABLE_LG_SIZE = 20 };
     let mut ttable = TTable::new();
     // Some values.
+    let alpha = Playing(-3.0);
     let bogus_value = Playing(0.0);
     let bogus_result = Some(bogus_value);
     let larger_beta = Playing(1.0);
     let smaller_beta = Playing(-1.0);
     // Set up the position with an open window.
-    ttable.insert(&posn, bogus_value, larger_beta, 9);
+    ttable.insert(&posn, bogus_value, alpha, larger_beta, 9);
     // If everything is in-bounds, we're good.
     let result = ttable.lookup(&posn, Win(0), 8, false);
     assert!(result == bogus_result);
@@ -176,7 +181,7 @@ fn check_ttable_ops() {
     assert!(result == bogus_result);
     // Set up the position as barely pruned.
     ttable.delete(&posn);
-    ttable.insert(&posn, bogus_value, bogus_value, 9);
+    ttable.insert(&posn, bogus_value, alpha, bogus_value, 9);
     // If the lookup window is low enough, we're good.
     let result = ttable.lookup(&posn, smaller_beta, 8, false);
     assert!(result == bogus_result);
