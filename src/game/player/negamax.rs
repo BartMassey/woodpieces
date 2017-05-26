@@ -62,24 +62,22 @@ pub enum NegamaxResult {
 
 impl PosnValue {
 
-    /// Increment the depth of wins and losses during negamax.
-    fn inc_depth(self: PosnValue) -> PosnValue {
+    /// Widen a beta window of `Win(_)` to `Win(0)`.
+    fn beta_max(self) -> PosnValue {
+        match self {
+            Win(_) => Win(0),
+            v => v
+        }
+    }
+
+    /// Increment result wins and losses for depth.
+    fn inc_depth(self) -> PosnValue {
         match self {
             Win(n) => Win(n + 1),
             Loss(n) => Loss(n + 1),
             v => v
         }
     }
-
-    /// Decrement the depth of wins and losses during negamax.
-    fn dec_depth(self: PosnValue) -> PosnValue {
-        match self {
-            Win(n) => Win(if n > 0 {n-1} else {n}),
-            Loss(n) => Loss(if n > 0 {n-1} else {n}),
-            v => v
-        }
-    }
-
 }
 
 impl NegamaxPlayer {
@@ -115,11 +113,16 @@ impl NegamaxPlayer {
         // The top level is "special".
         assert!(depth <= self.search_depth);
         let top_level = depth == self.search_depth;
+        // Widen the beta window on wins to make sure
+        // we don't miss a shorter win due to lack of
+        // alpha adjustment.
+        let beta = beta.beta_max();
         // TTable prune. Note that a top-level prune is
         // not useful, because there is no move there.
         if !top_level {
             if let Some(ref ttable) = self.ttable {
                 if let Some(value) = ttable.lookup(posn, beta, depth, false) {
+                    // XXX Adjust wins and losses based on where we are.
                     return NegamaxValue(value)
                 }
             }
@@ -137,13 +140,14 @@ impl NegamaxPlayer {
         let mut moves = posn.movegen();
         let nmoves = moves.len();
         if nmoves == 0 {
+            let loss = Loss(0);
             if let Some(ref mut ttable) = self.ttable {
-                ttable.insert(posn, Loss(0), alpha, beta, depth)
+                ttable.insert(posn, loss, alpha, beta, 0)
             };
             if top_level {
-                return NegamaxMove(None, Loss(0))
+                return NegamaxMove(None, loss)
             } else {
-                return NegamaxValue(Loss(0))
+                return NegamaxValue(loss)
             };
         };
         // Maybe shuffle the moves.
@@ -152,12 +156,13 @@ impl NegamaxPlayer {
             myrng::shuffle(&mut moves);
         };
         // Order ttable moves first by decreasing score.
+        // XXX Should take captures into account too.
         if let Some(ref ttable) = self.ttable {
             if depth >= 2 {
                 let mut move_values = Vec::with_capacity(moves.len());
                 for ref m in moves {
                     let (_, undo) = posn.make_move(m);
-                    let ttval = ttable.lookup(posn, beta, depth, true);
+                    let ttval = ttable.lookup(posn, beta, 0, true);
                     posn.unmake_move(m, &undo);
                     move_values.push((ttval, *m))
                 };
@@ -177,21 +182,22 @@ impl NegamaxPlayer {
             let v = match posn_value {
                 Playing(_) => {
                     let alpha_m =
-                        max(alpha.dec_depth(), best_value).negate();
-                    let beta_m = beta.dec_depth().negate();
+                        max(alpha, best_value).negate();
+                    let beta_m = beta.negate();
                     let v_opp =
                         self.negamax(posn, depth - 1, (beta_m, alpha_m));
-                    let v_self = match v_opp {
-                        NegamaxValue(v) => v.negate(),
+                    match v_opp {
+                        NegamaxValue(v) => v.inc_depth().negate(),
                         NegamaxTimeout => {
                             posn.unmake_move(m, &undo);
                             return NegamaxTimeout;
                         },
                         _ => panic!("negamax returned unexpected result")
-                    };
-                    v_self.inc_depth()
+                    }
                 },
-                final_value => final_value
+                Draw => Draw,
+                Win(1) => Win(1),
+                _ => panic!("negamax unexpected move result")
             };
             posn.unmake_move(m, &undo);
             if v >= best_value {
