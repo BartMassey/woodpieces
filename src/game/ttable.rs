@@ -12,6 +12,9 @@
 //! deeper-searched ones in the table; beta cutoff entries
 //! of same global depth with narrower beta window will
 //! never replace ones with wider window.
+//!
+//! The current implementation is based pretty closely on the
+//! one at <http://en.wikipedia.org/Negamax_Search>.
 
 use posn::*;
 use eval::*;
@@ -26,6 +29,18 @@ use moves::*;
 /// `u64` and 2**32 does not fit in a `u32`.
 pub static mut TTABLE_LG_SIZE: u32 = 0;
 
+/// Flag for value accuracy.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ValueApprox {
+    /// Value is potentially an underestimate (was >= beta).
+    ValueUnder,
+    /// Value is exact (was > alpha, < beta).
+    ValueExact,
+    /// Value is potentially an overestimate (was <= alpha).
+    ValueOver
+}
+pub use self::ValueApprox::*;
+
 /// A ttable entry. XXX This could be compacted a lot.
 #[derive(Clone, Copy)]
 pub struct TTEntry {
@@ -33,12 +48,12 @@ pub struct TTEntry {
     pub hash: u64,
     /// Value of the position.
     pub value: PosnValue,
-    /// Beta cutoff at which the position was searched.
-    pub beta: PosnValue,
-    /// Depth of the search in plies from the current node.
+    /// Accuracy of the position.
+    pub value_approx: ValueApprox,
+    /// Depth of the search in moves from the current node.
     pub depth: usize,
-    /// Ply at which the current node was saved, that is, "1 W" == ply 0,
-    /// "1 B" == ply 1, etc.
+    /// Move at which the current node was saved, that is,
+    /// "1 W" == move 0, "1 B" == move 1, etc.
     pub start_depth: usize
 }
 
@@ -58,6 +73,7 @@ impl TTable {
         TTable{ contents: contents }
     }
     
+    /// Create a ttable of default size (or not).
     pub fn default() -> Option<Box<TTable>> {
         if unsafe{TTABLE_LG_SIZE} > 0 {
             Some(Box::new(TTable::new()))
@@ -66,6 +82,7 @@ impl TTable {
         }
     }
 
+    /// Find the index of the given position in the ttable.
     fn compute_index(&self, posn: &Posn) -> usize {
         let mask = (self.contents.len() - 1) as usize;
         posn.hash as usize & mask
@@ -75,15 +92,21 @@ impl TTable {
     pub fn insert(&mut self, posn: &Posn, value: PosnValue,
                   alpha: PosnValue, beta: PosnValue,
                   depth: usize) {
-        // Don't save underestimates, because it is dangerous.
-        if value < alpha {
-            return
-        }
+        // Set up some necessary state.
         let i = self.compute_index(posn);
         let start_depth = posn.ply();
+        let value_approx =
+            if value <= alpha {
+                ValueOver
+            } else if value >= beta {
+                ValueUnder
+            } else {
+                ValueExact
+            };
         // Always save final positions.
         if !value.terminal() {
-            if depth <= 2 {
+            // Don't save really short positions.
+            if depth <= 1 {
                 return
             };
             if let Some(ttentry) = self.contents[i] {
@@ -95,12 +118,27 @@ impl TTable {
                     if ttentry.depth > depth {
                         return
                     };
-                    // Don't save values that disimprove the beta window.
-                    if ttentry.depth == depth &&
-                        ttentry.value >= ttentry.beta &&
-                        value >= beta &&
-                        ttentry.beta > beta {
-                        return        
+                    if ttentry.depth == depth {
+                        // Don't overwrite same-depth exact
+                        // values with inexact ones.
+                        if ttentry.value_approx == ValueExact {
+                            return
+                        };
+                        // Don't overwrite a worse
+                        // approximation with a better one.
+                        if value_approx == ttentry.value_approx {
+                            match value_approx {
+                                ValueUnder if value < ttentry.value => {
+                                    return
+                                },
+                                ValueOver if value >= ttentry.value => {
+                                    return
+                                },
+                                _ => ()
+                            }
+                        };
+                        // XXX What to do with overwriting
+                        // opposite approximations? Yuck.
                     };
                 }
             };
@@ -108,7 +146,7 @@ impl TTable {
         let ttentry = TTEntry {
             hash: posn.hash,
             value: value,
-            beta: beta,
+            value_approx: value_approx,
             depth: depth,
             start_depth: start_depth
         };
@@ -117,21 +155,41 @@ impl TTable {
 
     /// If posn is in the ttable, return its info.
     pub fn lookup(&self, posn: &Posn,
-                  beta: PosnValue,
-                  depth: usize, any_hit: bool)
+                  ab: Option<(PosnValue, PosnValue)>,
+                  depth: usize)
                   -> Option<PosnValue> {
+        // Extract alpha or beta, or use "fake" ones.
+        // XXX This just makes the code easier to read,
+        // but is kind of gross.
+        let (alpha, beta) = match ab {
+            Some((a, b)) => (a, b),
+            None => (Loss(0), Win(0))
+        };
+        // Look for a ttable entry and maybe return it.
         let i = self.compute_index(posn);
         self.contents[i].as_ref().and_then(|ttentry| {
             if ttentry.hash != posn.hash {
+                // Don't return a collision.
                 None
-            } else if any_hit {
+            } else if ab == None {
+                // If everything was asked for, we have it.
                 Some(ttentry.value)
             } else if ttentry.depth < depth {
+                // Don't return a too-shallow entry.
                 None
-            } else if ttentry.value < ttentry.beta ||
+            } else if ttentry.value_approx == ValueExact {
+                // Always return exact values.
+                Some(ttentry.value)
+            } else if ttentry.value_approx == ValueUnder &&
                       ttentry.value >= beta {
+                // Always return sufficiently large underapproximations.
+                Some(ttentry.value)
+            } else if ttentry.value_approx == ValueOver &&
+                      ttentry.value <= alpha {
+                // Always return sufficiently small overapproximations.
                 Some(ttentry.value)
             } else {
+                // The reason to return a value have been exhausted.
                 None
             }
         })
@@ -164,34 +222,52 @@ fn check_ttable_ops() {
     let bogus_value = Playing(0.0);
     let bogus_result = Some(bogus_value);
     let larger_beta = Playing(1.0);
-    let smaller_beta = Playing(-1.0);
-    // Set up the position with an open window.
+    let window_open = Some((Loss(0), Win(0)));
+    let window_low = Some((Loss(0), Loss(0)));
+    let window_high = Some((Win(0), Win(0)));
+
+    // Set up the position with a sufficiently open window.
     ttable.insert(&posn, bogus_value, alpha, larger_beta, 9);
     // If everything is in-bounds, we're good.
-    let result = ttable.lookup(&posn, Win(0), 8, false);
+    let result = ttable.lookup(&posn, window_open, 8);
     assert!(result == bogus_result);
-    // If lookup beta is small, we're good.
-    let result = ttable.lookup(&posn, Loss(0), 8, false);
+    // If lookup beta is small, we're good. (Exact value).
+    let result = ttable.lookup(&posn, window_low, 8);
+    assert!(result == bogus_result);
+    // If lookup alpha is large, we're good. (Exact value).
+    let result = ttable.lookup(&posn, window_high, 8);
     assert!(result == bogus_result);
     // If the depth is too shallow, no good.
-    let result = ttable.lookup(&posn, Loss(0), 10, false);
+    let result = ttable.lookup(&posn, window_open, 10);
     assert!(result == None);
     // If the depth is too shallow but we'll take anything, we're good.
-    let result = ttable.lookup(&posn, Loss(0), 10, true);
+    let result = ttable.lookup(&posn, None, 10);
     assert!(result == bogus_result);
-    // Set up the position as barely pruned.
+
+    // Set up the position as overestimate.
     ttable.delete(&posn);
-    ttable.insert(&posn, bogus_value, alpha, bogus_value, 9);
+    ttable.insert(&posn, bogus_value, bogus_value, Win(0), 9);
     // If the lookup window is low enough, we're good.
-    let result = ttable.lookup(&posn, smaller_beta, 8, false);
+    let result = ttable.lookup(&posn, window_high, 8);
     assert!(result == bogus_result);
     // If the lookup window is too high, no good.
-    let result = ttable.lookup(&posn, larger_beta, 8, false);
+    let result = ttable.lookup(&posn, window_low, 8);
     assert!(result == None);
+
+    // Set up the position as underestimate.
+    ttable.delete(&posn);
+    ttable.insert(&posn, bogus_value, Loss(0), bogus_value, 9);
+    // If the lookup window is high enough, we're good.
+    let result = ttable.lookup(&posn, window_low, 8);
+    assert!(result == bogus_result);
+    // If the lookup window is too low, no good.
+    let result = ttable.lookup(&posn, window_high, 8);
+    assert!(result == None);
+
     // Add a successor position.
     let capture: Move = "d5-e6".parse().expect("invalid test move");
     let _ = posn.make_move(&capture);
     // We should always miss on this missing position.
-    let result = ttable.lookup(&posn, Loss(0), 1, true);
+    let result = ttable.lookup(&posn, window_open, 1);
     assert!(result == None);
 }

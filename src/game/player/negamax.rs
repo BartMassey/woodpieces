@@ -121,10 +121,12 @@ impl NegamaxPlayer {
         // not useful, because there is no move there.
         if !top_level {
             if let Some(ref ttable) = self.ttable {
-                if let Some(value) = ttable.lookup(posn, beta, depth, false) {
-                    // XXX Adjust wins and losses based on where we are.
+                // Reconstruct the ab window with the new beta.
+                let ab_window = Some((alpha, beta));
+                let ttval = ttable.lookup(posn, ab_window, depth);
+                if let Some(value) = ttval {
                     return NegamaxValue(value)
-                }
+                };
             }
         };
         // Depth prune.
@@ -142,7 +144,7 @@ impl NegamaxPlayer {
         if nmoves == 0 {
             let loss = Loss(0);
             if let Some(ref mut ttable) = self.ttable {
-                ttable.insert(posn, loss, alpha, beta, 0)
+                ttable.insert(posn, loss, alpha, beta, depth)
             };
             if top_level {
                 return NegamaxMove(None, loss)
@@ -162,7 +164,7 @@ impl NegamaxPlayer {
                 let mut move_values = Vec::with_capacity(moves.len());
                 for ref m in moves {
                     let (_, undo) = posn.make_move(m);
-                    let ttval = ttable.lookup(posn, beta, 0, true);
+                    let ttval = ttable.lookup(posn, None, 0);
                     posn.unmake_move(m, &undo);
                     move_values.push((ttval, *m))
                 };
