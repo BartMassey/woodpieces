@@ -60,6 +60,28 @@ pub enum NegamaxResult {
     NegamaxTimeout
 }
 
+impl PosnValue {
+
+    /// Increment the depth of wins and losses during negamax.
+    fn inc_depth(self: PosnValue) -> PosnValue {
+        match self {
+            Win(n) => Win(n + 1),
+            Loss(n) => Loss(n + 1),
+            v => v
+        }
+    }
+
+    /// Decrement the depth of wins and losses during negamax.
+    fn dec_depth(self: PosnValue) -> PosnValue {
+        match self {
+            Win(n) => Win(if n > 0 {n-1} else {n}),
+            Loss(n) => Loss(if n > 0 {n-1} else {n}),
+            v => v
+        }
+    }
+
+}
+
 impl NegamaxPlayer {
     
     /// Create a new negamax player.
@@ -154,8 +176,9 @@ impl NegamaxPlayer {
             let (posn_value, undo) = posn.make_move(m);
             let v = match posn_value {
                 Playing(_) => {
-                    let alpha_m = max(alpha, best_value).negate();
-                    let beta_m = beta.negate();
+                    let alpha_m =
+                        max(alpha.dec_depth(), best_value).negate();
+                    let beta_m = beta.dec_depth().negate();
                     let v_opp =
                         self.negamax(posn, depth - 1, (beta_m, alpha_m));
                     let v_self = match v_opp {
@@ -166,11 +189,7 @@ impl NegamaxPlayer {
                         },
                         _ => panic!("negamax returned unexpected result")
                     };
-                    match v_self {
-                        Win(n) => Win(n + 1),
-                        Loss(n) => Loss(n + 1),
-                        v => v
-                    }
+                    v_self.inc_depth()
                 },
                 final_value => final_value
             };

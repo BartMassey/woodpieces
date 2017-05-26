@@ -13,7 +13,7 @@ extern crate getopts;
 use getopts::{Options, Matches};
 use std::env;
 use std::process::exit;
-use std::io::stderr;
+use std::io::{stdout, stderr};
 use std::fs::File;
 use std::io::prelude::*;
 
@@ -214,6 +214,8 @@ fn run_analyze(posn: &mut Posn, opts: &Options, player_str: &str) {
     let mut results = Vec::new();
     let moves = posn.movegen();
     for ref m in moves {
+        print!("{}", m);
+        stdout().flush().expect("could not flush stdout");
         let (posn_value, undo) = posn.make_move(m);
         let value = match posn_value {
             Playing(_) => match player.select_move(posn) {
@@ -223,6 +225,7 @@ fn run_analyze(posn: &mut Posn, opts: &Options, player_str: &str) {
             },
             final_value => final_value.negate()
         };
+        posn.unmake_move(m, &undo);
         // Adjust terminal values for being
         // one move down.
         let adj_value = match value {
@@ -230,9 +233,10 @@ fn run_analyze(posn: &mut Posn, opts: &Options, player_str: &str) {
             Win(n) => Win(n + 1),
             v => v
         };
-        posn.unmake_move(m, &undo);
+        println!(" ({})", adj_value);
         results.push((adj_value, *m));
     };
+    println!();
     results.sort();
     print!("{}", posn);
     for (v, m) in results {
