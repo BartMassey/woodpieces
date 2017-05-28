@@ -11,6 +11,8 @@ pub mod eval;
 pub mod myrng;
 pub mod zobrist;
 pub mod ttable;
+#[macro_use]
+pub mod log;
 
 pub use display::*;
 pub use board::*;
@@ -21,4 +23,4 @@ pub use eval::*;
 pub use myrng::*;
 pub use zobrist::*;
 pub use ttable::*;
-
+pub use log::*;

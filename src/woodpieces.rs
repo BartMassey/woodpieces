@@ -285,6 +285,7 @@ fn main() {
     opts.optflag("", "no-shuffle-top",
                  "do not shuffle moves to be returned in negamax");
     opts.optflag("", "no-hash", "do not maintain hash (turns off ttable)");
+    opts.optflag("", "logtest", "test logging");
     let matches = match opts.parse(&args[1..]) {
         Ok(m) => m,
         Err(f) => {
@@ -292,6 +293,14 @@ fn main() {
             usage(&opts);
         }
     };
+
+    // Try out the new logger.
+    if matches.opt_present("logtest") {
+        open_log("logtest");
+        logln!("hello world");
+        close_log();
+        return;
+    }
 
     // Shut the program up when called for.
     if matches.opt_present("quiet") {
