@@ -153,46 +153,104 @@ impl TTable {
         self.contents[i] = Some(ttentry);
     }
 
-    /// If posn is in the ttable, return its info.
+    /// If posn is in the ttable and appropriate to the
+    /// situation, return the entry.  The ab window is
+    /// optional: if not given, return any value
+    /// found. (Used for move ordering.)
     pub fn lookup(&self, posn: &Posn,
                   ab: Option<(PosnValue, PosnValue)>,
-                  depth: usize)
-                  -> Option<PosnValue> {
-        // Extract alpha or beta, or use "fake" ones.
-        // XXX This just makes the code easier to read,
-        // but is kind of gross.
-        let (alpha, beta) = match ab {
-            Some((a, b)) => (a, b),
-            None => (Loss(0), Win(0))
-        };
+                  depth: usize) -> Option<PosnValue>
+    {
+        self.lookup_entry(posn, ab, depth).map(|ttentry| {ttentry.value})
+    }
+
+    /// Get the entry for `lookup()` et al.
+    fn lookup_entry(&self, posn: &Posn,
+                    ab: Option<(PosnValue, PosnValue)>,
+                    depth: usize) -> Option<&TTEntry> {
         // Look for a ttable entry and maybe return it.
         let i = self.compute_index(posn);
         self.contents[i].as_ref().and_then(|ttentry| {
+            // Don't return a collision.
             if ttentry.hash != posn.hash {
-                // Don't return a collision.
-                None
-            } else if ab == None {
-                // If everything was asked for, we have it.
-                Some(ttentry.value)
-            } else if ttentry.depth < depth {
-                // Don't return a too-shallow entry.
-                None
-            } else if ttentry.value_approx == ValueExact {
-                // Always return exact values.
-                Some(ttentry.value)
-            } else if ttentry.value_approx == ValueUnder &&
-                      ttentry.value >= beta {
-                // Always return sufficiently large underapproximations.
-                Some(ttentry.value)
-            } else if ttentry.value_approx == ValueOver &&
-                      ttentry.value <= alpha {
-                // Always return sufficiently small overapproximations.
-                Some(ttentry.value)
-            } else {
-                // The reason to return a value have been exhausted.
-                None
+                return None
+            };
+            // Terminal values are terminal values.
+            if ttentry.value.terminal() {
+                return Some(ttentry)
             }
+            // If everything was asked for, we have it.
+            if ab == None {
+               return  Some(ttentry)
+            };
+            // Don't return a too-shallow entry.
+            if ttentry.depth < depth {
+                return None
+            };
+            // Always return exact values.
+            if ttentry.value_approx == ValueExact {
+                return Some(ttentry)
+            };
+            if let Some((alpha, beta)) = ab {
+                // Always return sufficiently large underapproximations.
+                if ttentry.value_approx == ValueUnder &&
+                    ttentry.value >= beta
+                {
+                    return Some(ttentry)
+                };
+                // Always return sufficiently small overapproximations.
+                if ttentry.value_approx == ValueOver &&
+                    ttentry.value <= alpha
+                {
+                    return Some(ttentry)
+                };
+            };
+            // The reason to return a value have been exhausted.
+            None
         })
+    }
+
+    pub fn check_entry(&self, posn: &Posn,
+                       alpha: PosnValue, beta: PosnValue,
+                       depth: usize, value: PosnValue)
+    {
+        let hit = self.lookup_entry(posn, Some((alpha, beta)), depth);
+        let ttent = match hit {
+            Some(tte) => tte,
+            None => return
+        };
+        let ttval = ttent.value;
+        // XXX We don't even try with terminal values. They
+        // just are.
+        if ttval.terminal() {
+            return
+        };
+        // XXX For now, we only worry about values
+        // that are exact.
+        if ttent.value_approx != ValueExact {
+            return
+        };
+        // XXX For now, we only worry about values
+        // that are of the exact depth.
+        if ttent.depth != depth {
+            assert!(ttent.depth > depth);
+            return;
+        };
+        // If the values agree, return.
+        if ttval == value {
+            return;
+        };
+        // Take care of cases where the actual value
+        // may be clipped.
+        if ttval <= alpha && value <= alpha {
+            return;
+        };
+        if ttval >= beta && value >= beta {
+            return;
+        };
+        // Out of excuses.
+        panic!("ttable check: a {}  t {}  v {}  b {}\n{}",
+               alpha, ttval, value, beta, posn);
     }
 
     #[cfg(test)]

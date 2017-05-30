@@ -22,6 +22,10 @@ const TIMER_CHECK_INTERVAL: usize = 10000;
 // at each search step.
 pub static mut CHECK_AB: bool = false;
 
+// If true, check each ttable hit against the computed value
+// of the position.
+pub static mut CHECK_TTABLE: bool = false;
+
 // If true, shuffle the move list in negamax;
 pub static mut SHUFFLE_MOVES: bool = false;
 
@@ -119,14 +123,12 @@ impl NegamaxPlayer {
         let beta = beta.beta_max();
         // TTable prune. Note that a top-level prune is
         // not useful, because there is no move there.
-        if !top_level {
+        if !unsafe{CHECK_TTABLE} && !top_level {
             if let Some(ref ttable) = self.ttable {
-                // Reconstruct the ab window with the new beta.
-                let ab_window = Some((alpha, beta));
-                let ttval = ttable.lookup(posn, ab_window, depth);
+                let ttval = ttable.lookup(posn, Some((alpha, beta)), depth);
                 if let Some(value) = ttval {
                     return NegamaxValue(value)
-                };
+                }
             }
         };
         // Depth prune.
@@ -211,6 +213,12 @@ impl NegamaxPlayer {
                     break;
                 };
             };
+        };
+        // Check ttable if required.
+        if unsafe{CHECK_TTABLE} {
+            if let Some(ref ttable) = self.ttable {
+                ttable.check_entry(posn, alpha, beta, depth, best_value)
+            }
         };
         // Save result in ttable.
         if let Some(ref mut ttable) = self.ttable {

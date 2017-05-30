@@ -281,6 +281,7 @@ fn main() {
     opts.optflag("", "genmoves", "generate moves for position and exit");
     opts.optflag("", "check-eval", "check incremental eval against full");
     opts.optflag("", "check-ab", "check ab-pruned search against full");
+    opts.optflag("", "check-ttable", "check ttable against value");
     opts.optflag("", "shuffle", "shuffle moves in ab");
     opts.optflag("", "no-shuffle-top",
                  "do not shuffle moves to be returned in negamax");
@@ -315,6 +316,11 @@ fn main() {
     // Turn on checking of ab when asked for.
     if matches.opt_present("check-ab") {
         unsafe{ CHECK_AB = true };
+    };
+
+    // Turn on checking of ttable when asked for.
+    if matches.opt_present("check-ttable") {
+        unsafe{ CHECK_TTABLE = true };
     };
 
     // Turn off move shuffling in ab when asked for.
