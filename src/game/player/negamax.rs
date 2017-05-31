@@ -66,6 +66,14 @@ pub enum NegamaxResult {
 
 impl PosnValue {
 
+    /// Widen an alpha window of `Loss(_)` to `Loss(0)`.
+    fn alpha_min(self) -> PosnValue {
+        match self {
+            Loss(_) => Loss(0),
+            v => v
+        }
+    }
+
     /// Widen a beta window of `Win(_)` to `Win(0)`.
     fn beta_max(self) -> PosnValue {
         match self {
@@ -117,9 +125,10 @@ impl NegamaxPlayer {
         // The top level is "special".
         assert!(depth <= self.search_depth);
         let top_level = depth == self.search_depth;
-        // Widen the beta window on wins to make sure
-        // we don't miss a shorter win due to lack of
-        // alpha adjustment.
+        // Widen the window to make sure we don't miss a
+        // shorter win or longer loss due to lack of alpha
+        // adjustment.
+        let alpha = alpha.alpha_min();
         let beta = beta.beta_max();
         // TTable prune. Note that a top-level prune is
         // not useful, because there is no move there.
