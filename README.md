@@ -28,3 +28,9 @@ Will possibly be done:
 * Think on opponent's time
 * Search Extensions
 * Zero-window search
+
+---
+
+This program is licensed under the "MIT License".
+Please see the file COPYING in the source
+distribution of this software for license terms.
