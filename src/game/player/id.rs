@@ -4,7 +4,6 @@
 //! Iterative Deepening player. Uses a Negamax player
 //! for the actual negamax.
 
-#[macro_use]
 use display::*;
 use board::*;
 use posn::*;
