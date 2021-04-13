@@ -168,7 +168,7 @@ fn check_ttable_ops() {
        RNBQK\n";
     let mut posn: Posn = posn_str.parse().expect("invalid test position");
     unsafe { TTABLE_LG_SIZE = 20 };
-    let mut ttable = TTable::new();
+    let mut ttable = TTable::empty();
     // Some values.
     let alpha = Playing(-3.0);
     let bogus_value = Playing(0.0);
