@@ -9,9 +9,9 @@
 
 use std::fmt;
 use std::str::FromStr;
-use posn::*;
-use board::*;
-use eval::*;
+use crate::posn::*;
+use crate::board::*;
+use crate::eval::*;
 use std::cmp::Ordering;
 
 /// When true, verify that incremental eval gives the same
@@ -105,23 +105,20 @@ impl FromStr for Move {
     type Err = ParseMoveError;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         // Split the move string into two location strings.
-        let mut locs = s.split("-");
+        let mut locs = s.split('-');
         let start = match locs.next() {
-            Some(l) => try!(l.parse()),
-            None => return Err(ParseMoveError(format!("move start missing")))
+            Some(l) => l.parse()?,
+            None => return Err(ParseMoveError("move start missing".to_string()))
         };
         let end = match locs.next() {
-            Some(l) => try!(l.parse()),
-            None => return Err(ParseMoveError(format!("move end missing")))
+            Some(l) => l.parse()?,
+            None => return Err(ParseMoveError("move end missing".to_string()))
         };
         if locs.count() != 0 {
-            return Err(ParseMoveError(format!("garbage at end of move")))
+            return Err(ParseMoveError("garbage at end of move".to_string()))
         };
         // Return the resulting move.
-        Ok(Move {
-            start: start,
-            end: end
-        })
+        Ok(Move { start, end })
     }
 }
 
@@ -175,6 +172,7 @@ impl Board {
     /// step if `one_step` is true, or after dealing with
     /// possible captures depending on `capture_mode`.
     /// Found moves are added to the `moves` list.
+    #[allow(clippy::too_many_arguments)]
     fn scan(&self, on_move: Color, moves: &mut Vec<Move>,
             r0: usize, c0: usize, dr: isize, dc: isize,
             one_step: bool, capture_mode: Capture) {
@@ -214,6 +212,7 @@ impl Board {
 
     // Scan in the given direction, then rotate three times
     // by 90 degrees and scan again. See `scan()`.
+    #[allow(clippy::too_many_arguments)]
     fn symscan(&self, on_move: Color, moves: &mut Vec<Move>,
                r0: usize, c0: usize, dr: isize, dc: isize,
                one_step: bool, capture_mode: Capture) {
@@ -404,8 +403,7 @@ impl Posn {
         if unsafe {CHECK_INCREMENTAL_EVAL} {
             let val = self.value();
             if self.posn_value != val {
-                panic!(format!("value {} eval {}\n{}",
-                               self.posn_value, val, self));
+                panic!("value {} eval {}\n{}", self.posn_value, val, self);
             };
         };
         (putback.value, undo)

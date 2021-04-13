@@ -7,13 +7,13 @@
 
 //! Negamax player.
 
-use player::*;
-use board::*;
-use posn::*;
-use moves::*;
-use eval::*;
-use myrng;
-use ttable::*;
+use crate::player::*;
+use crate::board::*;
+use crate::posn::*;
+use crate::moves::*;
+use crate::eval::*;
+use crate::myrng;
+use crate::ttable::*;
 
 use std::cmp::*;
 use std::time::*;
@@ -70,13 +70,13 @@ impl NegamaxPlayer {
     pub fn new(search_depth: usize, ab: bool, color: Color,
                ttable: Option<Box<TTable>>) -> Self {
         NegamaxPlayer {
-            search_depth: search_depth,
-            ab: ab,
-            color: color,
+            search_depth,
+            ab,
+            color,
             check_ab: unsafe{CHECK_AB},
             nodes_searched: 0,
             search_timer: None,
-            ttable: ttable
+            ttable,
         }
     }
 
@@ -87,6 +87,7 @@ impl NegamaxPlayer {
                    -> NegamaxResult {
         self.nodes_searched += 1;
         // Check for timeout.
+        #[allow(clippy::collapsible_if)]
         if let Some((start_time, search_duration)) = self.search_timer {
             if self.nodes_searched % TIMER_CHECK_INTERVAL == 0 {
                 if start_time.elapsed() >= search_duration {

@@ -8,16 +8,17 @@
 //! Iterative Deepening player. Uses a Negamax player
 //! for the actual negamax.
 
-use display::*;
-use board::*;
-use posn::*;
-use player::*;
-use eval::*;
-use ttable::*;
+use crate::display::*;
+use crate::board::*;
+use crate::posn::*;
+use crate::player::*;
+use crate::eval::*;
+use crate::ttable::*;
 
 use std::time::*;
 
 /// ID player state.
+#[allow(clippy::upper_case_acronyms)]
 pub struct IDPlayer {
     /// Time for each move. If this is not specified,
     /// a heuristic will be used at each move.
@@ -39,7 +40,7 @@ impl IDPlayer {
                 Duration::from_millis(ms)
             });
         IDPlayer {
-            search_duration: search_duration,
+            search_duration,
             negamax_player: player
         }
     }

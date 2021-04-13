@@ -16,13 +16,13 @@ pub mod myrng;
 pub mod zobrist;
 pub mod ttable;
 
-pub use display::*;
-pub use board::*;
-pub use posn::*;
-pub use moves::*;
-pub use player::*;
-pub use eval::*;
-pub use myrng::*;
-pub use zobrist::*;
-pub use ttable::*;
+pub use crate::display::*;
+pub use crate::board::*;
+pub use crate::posn::*;
+pub use crate::moves::*;
+pub use crate::player::*;
+pub use crate::eval::*;
+pub use crate::myrng::*;
+pub use crate::zobrist::*;
+pub use crate::ttable::*;
 

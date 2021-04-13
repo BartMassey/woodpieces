@@ -11,8 +11,8 @@ use std::fmt;
 use std::str::{FromStr, from_utf8};
 use std::io::Read;
 
-use board::*;
-use eval::*;
+use crate::board::*;
+use crate::eval::*;
 
 /// Number of moves in a complete game.
 pub const GAME_LENGTH: usize = 40;
@@ -36,9 +36,8 @@ pub struct Posn {
 
 impl fmt::Display for Posn {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        try!(write!(f, "{} {}\n", self.move_num, self.on_move));
-        try!(write!(f, "{}", self.board));
-        Ok(())
+        writeln!(f, "{} {}", self.move_num, self.on_move)?;
+        write!(f, "{}", self.board)
     }
 }
 
@@ -46,28 +45,28 @@ impl FromStr for Posn {
     type Err = DescriptionError;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         // Break up the position and deal with the info row.
-        let mut rows = s.split("\n");
+        let mut rows = s.split('\n');
         let row0 = rows.next();
         let mut info = match row0 {
-            Some(r) => r.split(" "),
+            Some(r) => r.split(' '),
             None => return description_error(
                 format!("bad info line for position:\n{}", s))
         };
         // Get the move number.
         let move_num = match info.next() {
-            Some(n) => try!(n.parse()),
+            Some(n) => n.parse()?,
             None => return description_error("missing move number for position")
         };
         // Get the side on move.
         let on_move = match info.next() {
-            Some(om) => try!(om.parse()),
+            Some(om) => om.parse()?,
             None => return description_error("missing move player for position")
         };
         // Turn the board back into a string and
         // make a `Board` out of it.
         let rows_strs: Vec<&str> = rows.collect();
         let board_str = rows_strs.join("\n");
-        let board: Board = try!(board_str.parse());
+        let board: Board = board_str.parse()?;
         Ok(Posn::new(on_move, move_num, &board))
     }
 }
@@ -78,8 +77,8 @@ impl Posn {
     pub fn new(on_move: Color, move_num: usize, board: &Board) -> Posn {
         // Build the position.
         let mut posn = Posn {
-            move_num: move_num,
-            on_move: on_move,
+            move_num,
+            on_move,
             board: (*board).clone(),
             posn_value: Draw,
             hash: 0
@@ -103,7 +102,7 @@ impl Posn {
 
     /// Return a position read from the specified file, or
     /// an error.
-    pub fn read(f: &mut Read) -> Result<Posn, DescriptionError> {
+    pub fn read(f: &mut dyn Read) -> Result<Posn, DescriptionError> {
         let mut contents: Vec<u8> = Vec::new();
         match f.read_to_end(&mut contents) {
             Ok(_) => (),

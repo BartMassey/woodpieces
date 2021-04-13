@@ -109,9 +109,7 @@ pub fn shuffle<T: Copy>(vec: &mut Vec<T>) {
     let nvec = vec.len();
     for i in 0..nvec - 1 {
         let j = i + randint(nvec - i);
-        let tmp = vec[i];
-        vec[i] = vec[j];
-        vec[j] = tmp;
+        vec.swap(i, j);
     }
 }
 

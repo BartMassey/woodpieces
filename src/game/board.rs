@@ -25,15 +25,7 @@ pub fn description_error<R, S>(s: S) -> Result<R, DescriptionError>
     Err(DescriptionError(s.into()))
 }
 
-impl Error for DescriptionError {
-    fn description<'a> (&self) -> &str {
-        "description error"
-    }
-
-    fn cause(&self) -> Option<&Error> {
-        None
-    }
-}
+impl Error for DescriptionError {}
 
 impl fmt::Display for DescriptionError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
@@ -44,7 +36,7 @@ impl fmt::Display for DescriptionError {
 
 impl From<ParseIntError> for DescriptionError {
     fn from(err: ParseIntError) -> DescriptionError {
-        DescriptionError(format!("{}", err.description()))
+        DescriptionError(format!("{}", err))
     }
 }
 
@@ -76,7 +68,7 @@ impl FromStr for Square {
         let c = schars[0] as char;
         match c {
             '.' => Ok(Empty),
-            _ => Ok(Full(try!(s.parse())))
+            _ => Ok(Full(s.parse()?))
         }
     }
 }
@@ -118,8 +110,7 @@ impl fmt::Display for Color {
             White => 'W',
             Black => 'B'
         };
-        try!(write!(f, "{}", color));
-        Ok(())
+        write!(f, "{}", color)
     }
 }
 
@@ -148,7 +139,7 @@ impl Color {
 /// Return the uppercase version of a lowercase ASCII character,
 /// leaving other characters alone. XXX Rust hates ASCII.
 fn uppercase(c: char) -> char {
-    if c >= 'a' && c <= 'z' {
+    if ('a'..='z').contains(&c) {
         return ((c as isize) - ('a' as isize) + ('A' as isize)) as u8 as char
     };
     c
@@ -157,7 +148,7 @@ fn uppercase(c: char) -> char {
 /// Return the lowercase version of an uppercase ASCII character,
 /// leaving other characters alone. XXX Rust hates ASCII.
 fn lowercase(c: char) -> char {
-    if c >= 'A' && c <= 'Z' {
+    if ('A'..='Z').contains(&c) {
         return ((c as isize) - ('A' as isize) + ('a' as isize)) as u8 as char
     };
     c
@@ -230,12 +221,12 @@ impl FromStr for Piece {
         };
         let c = schars[0] as char;
         // Get the rank of the piece.
-        let rank = try!(Rank::from_char(c));
+        let rank = Rank::from_char(c)?;
         // Lowercase is Black, uppercase is White.
-        if c >= 'a' && c <= 'z' {
-            return Ok(Piece{color: Black, rank: rank})
-        } else if c >= 'A' && c <= 'Z' {
-            return Ok(Piece{color: White, rank: rank})
+        if ('a'..='z').contains(&c) {
+            return Ok(Piece{color: Black, rank})
+        } else if ('A'..='Z').contains(&c) {
+            return Ok(Piece{color: White, rank})
         };
         description_error(format!("not a piece '{}'", s))
     }
@@ -258,9 +249,9 @@ impl fmt::Display for Board {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         for rs in self.squares.iter().rev() {
             for s in rs.iter() {
-                try!(write!(f, "{}", s));
+                write!(f, "{}", s)?;
             };
-            try!(write!(f, "\n"));
+            writeln!(f)?;
         };
         Ok(())
     }
@@ -275,7 +266,7 @@ impl FromStr for Board {
             squares: [[Empty; NCOLS]; NROWS]
         };
         // Split the board into rows.
-        let mut rows = s.split("\n");
+        let mut rows = s.split('\n');
         // Process the board rows.
         let mut r = 0;
         let mut c;
@@ -286,7 +277,7 @@ impl FromStr for Board {
             };
             c = 0;
             for s in row.chars() {
-                board.squares[NROWS - r - 1][c] = try!(s.to_string().parse());
+                board.squares[NROWS - r - 1][c] = s.to_string().parse()?;
                 c += 1;
             }
             if c != NCOLS {

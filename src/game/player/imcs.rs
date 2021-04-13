@@ -9,11 +9,11 @@
 //! <http://codereview.stackexchange.com/questions/110073/>
 //! from which this code liberally borrows.
 
-use board::*;
-use posn::*;
-use player::*;
-use eval::*;
-use moves::*;
+use crate::board::*;
+use crate::posn::*;
+use crate::player::*;
+use crate::eval::*;
+use crate::moves::*;
 
 use std::io::prelude::*;
 use std::io::{BufReader, stderr};
@@ -27,12 +27,12 @@ use self::encoding::all::ASCII;
 
 /// Provide display of server info to stderr.
 macro_rules! report {
-    ($($a:expr),*) => (writeln!(stderr(), $($a),*).unwrap())
+    ($($a:expr),*) => (#[allow(clippy::explicit_write)] writeln!(stderr(), $($a),*).unwrap())
 }
 
 /// Provide display of server failure to stderr, then exit.
 macro_rules! report_fail {
-    ($($a:expr),*) => ({writeln!(stderr(), $($a),*).unwrap(); exit(1);})
+    ($($a:expr),*) => ({#[allow(clippy::explicit_write)] writeln!(stderr(), $($a),*).unwrap(); exit(1);})
 }
 
 /// Connection management.
@@ -58,7 +58,7 @@ impl Connection {
         let reader = BufReader::new(read_server);
         Connection {
             socket: server,
-            reader: reader
+            reader,
         }
     }
 
@@ -76,7 +76,7 @@ impl Connection {
         let mut line = String::new();
         let _ = self.reader.read_line(&mut line)
             .expect("could not read line from server");
-        let result = line.trim_right();
+        let result = line.trim_end();
         if report {
             report!("<- {}", result);
         }
@@ -86,7 +86,7 @@ impl Connection {
     fn get_nonempty_line(&mut self, report: bool) -> String {
         loop {
             let next_line = self.get_line(report);
-            if &next_line != "" {
+            if !next_line.is_empty() {
                 return next_line;
             }
         }
@@ -95,12 +95,12 @@ impl Connection {
     fn expect(&mut self, expect_code: &str) -> Option<String> {
         let response = self.get_line(true);
         if &response[3..4] != " " {
-            panic!(format!("invalid response: {}", response));
+            panic!("invalid response: {}", response);
         };
         let code = &response[0..3];
         for c in code.chars() {
             if !c.is_digit(10) {
-                panic!(format!("invalid code: {}", code));
+                panic!("invalid code: {}", code);
             }
         };
         if code == expect_code {
@@ -116,7 +116,7 @@ impl Connection {
         let mut server = Connection::new(host, port);
         let version = server.expect("100").unwrap();
         if version != "imcs 2.5" {
-            panic!(format!("bad version: ({})", version));
+            panic!("bad version: ({})", version);
         };
         server.send(&format!("me {} {}", username, password));
         let _ = server.expect("201").unwrap();
@@ -125,6 +125,7 @@ impl Connection {
 }
 
 /// The IMCS player caches its state.
+#[allow(clippy::upper_case_acronyms)]
 pub struct IMCSPlayer {
     /// Connection to remote server.
     server: Connection,
@@ -152,10 +153,7 @@ impl IMCSPlayer {
         server.send(&format!("accept {}", game_id));
         let _ = server.expect(start_code(color))
             .expect("accept failed");
-        IMCSPlayer {
-            server: server,
-            color: color
-        }
+        IMCSPlayer { server, color }
     }
 
     /// Offer a game on the connection
@@ -165,15 +163,12 @@ impl IMCSPlayer {
         server.send(&format!("offer {}", color));
         let offer = server.expect("103")
             .expect("unexpected offer response");
-        let game_id = offer.split(" ").next()
+        let game_id = offer.split(' ').next()
             .expect("unexpected offer response format");
         report!("offering {} game {}", color, game_id);
         let _ = server.expect(start_code(color))
             .expect("unexpected game start response");
-        IMCSPlayer {
-            server: server,
-            color: color
-        }
+        IMCSPlayer { server, color }
     }
 
     /// Read a position from the server and return it.
@@ -199,7 +194,7 @@ impl Player for IMCSPlayer {
     fn select_move(&mut self, posn: &mut Posn) -> MoveResult {
         assert!(self.color == posn.on_move.opponent());
         let resp = self.server.get_nonempty_line(true);
-        let resp_words: Vec<&str> = resp.split(" ").collect();
+        let resp_words: Vec<&str> = resp.split(' ').collect();
         let nwords = resp_words.len();
         assert!(nwords > 0);
         match resp_words[0] {
@@ -250,7 +245,7 @@ impl Player for IMCSPlayer {
             report_fail!("position mismatch")
         };
         let req = self.server.get_nonempty_line(true);
-        let req_words: Vec<&str> = req.split(" ").collect();
+        let req_words: Vec<&str> = req.split(' ').collect();
         if req_words.len() != 3 || req_words[0] != "?" {
             report_fail!("bad request")
         }

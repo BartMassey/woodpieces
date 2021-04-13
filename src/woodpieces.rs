@@ -11,19 +11,17 @@
 
 #[macro_use]
 pub mod game;
-pub use game::*;
+pub use crate::game::*;
 
 extern crate getopts;
 use getopts::{Options, Matches};
 use std::env;
 use std::process::exit;
-use std::io::stderr;
 use std::fs::File;
-use std::io::prelude::*;
 
 /// Play a game, displaying progress. Return the game
 /// result.
-fn play_game(posn: &mut Posn, white: &mut Box<Player>, black: &mut Box<Player>)
+fn play_game(posn: &mut Posn, white: &mut Box<dyn Player>, black: &mut Box<dyn Player>)
   -> Option<Color> {
     // XXX Apparently since result is provably only assigned
     // once, the compiler does not need it to be
@@ -83,8 +81,8 @@ fn play_game(posn: &mut Posn, white: &mut Box<Player>, black: &mut Box<Player>)
 
 /// Construct a player for the given color with the given description.
 /// XXX If the analyzer, adjust the depth.
-fn get_player(name: &str, color: Color, analyze: bool) -> Option<Box<Player>> {
-    let desc: Vec<&str> = name.split(":").collect();
+fn get_player(name: &str, color: Color, analyze: bool) -> Option<Box<dyn Player>> {
+    let desc: Vec<&str> = name.split(':').collect();
     let get_depth = || {
         if desc.len() != 2 {
             return None
@@ -95,14 +93,14 @@ fn get_player(name: &str, color: Color, analyze: bool) -> Option<Box<Player>> {
                 Err(_) => return None
             };
         if depth == 0 {
-            writeln!(stderr(), "depth must be positive").unwrap();
+            eprintln!("depth must be positive");
             return None
         };
         Some(depth)
     };
     fn parse_remote<'a>(desc: &'a [&'a str])
                     -> Option<(&'a str, &'a str, &'a str, &'a str)> {
-        if desc.len() < 1 {
+        if desc.is_empty() {
             return None
         };
         let mut result = Vec::new();
@@ -115,7 +113,7 @@ fn get_player(name: &str, color: Color, analyze: bool) -> Option<Box<Player>> {
             }
         };
         Some((result[0], result[1], result[2], result[3]))
-    };
+    }
     match desc[0] {
         "human" => { Some(Box::new(HumanPlayer::new())) },
         "random" => { Some(Box::new(RandomPlayer::new())) },
@@ -125,7 +123,7 @@ fn get_player(name: &str, color: Color, analyze: bool) -> Option<Box<Player>> {
         "negamax" | "ab" => {
             if let Some(depth) = get_depth() {
                 let ab = desc[0] == "ab";
-                let tt = TTable::default();
+                let tt = TTable::boxed();
                 Some(Box::new(NegamaxPlayer::new(depth, ab, color, tt)))
             } else {
                 None
@@ -140,7 +138,7 @@ fn get_player(name: &str, color: Color, analyze: bool) -> Option<Box<Player>> {
                     Ok(t) => t,
                     Err(_) => return None
                 };
-            let tt = TTable::default();
+            let tt = TTable::boxed();
             Some(Box::new(IDPlayer::new(Some(time), true, color, tt)))
         },
         "offer" => {
@@ -173,11 +171,11 @@ fn get_player(name: &str, color: Color, analyze: bool) -> Option<Box<Player>> {
 /// Dig the given color's player type out of the arguments
 /// and construct the player.
 fn select_player(opts: &Options, args: &Matches,
-                 color_arg: &str) -> Box<Player> {
+                 color_arg: &str) -> Box<dyn Player> {
     let color = match color_arg {
         "white" => White,
         "black" => Black,
-        _ => panic!(format!("bad color {}", color_arg))
+        _ => panic!("bad color {}", color_arg)
     };
     let name = match args.opt_str(color_arg) {
         Some(s) => s,
@@ -191,9 +189,9 @@ fn select_player(opts: &Options, args: &Matches,
 
 /// Run a game and display the game result.
 fn run_game(posn: &mut Posn, opts: &Options, args: &Matches) {
-    let ref mut white = select_player(opts, args, "white");
-    let ref mut black = select_player(opts, args, "black");
-    let result = play_game(posn, white, black);
+    let mut white = select_player(opts, args, "white");
+    let mut black = select_player(opts, args, "black");
+    let result = play_game(posn, &mut white, &mut black);
     match result {
         Some(color) => displayln!("{} wins", color),
         None => displayln!("draw")
@@ -238,9 +236,9 @@ fn run_analyze(posn: &mut Posn, opts: &Options, player_str: &str) {
 }
 
 fn usage(opts: &Options) -> ! {
-    let brief = format!("woodpieces: usage: woodpieces [options]");
-    write!(stderr(), "{}", opts.usage(&brief)).unwrap();
-    write!(stderr(), "\nAvailable Players:\n    \
+    let brief = "woodpieces: usage: woodpieces [options]";
+    eprint!("{}", opts.usage(brief));
+    eprint!("\nAvailable Players:\n    \
                       human\n    \
                       random\n    \
                       heuristic\n    \
@@ -248,7 +246,7 @@ fn usage(opts: &Options) -> ! {
                       ab:<depth>\n    \
                       offer:<password>[:username[:host[:port]]]\n    \
                       accept:<game-id>:<password>\
-                      [:username[:host[:port]]]\n").unwrap();
+                      [:username[:host[:port]]]\n");
     exit(1);
 }
 
@@ -281,7 +279,7 @@ fn main() {
     let matches = match opts.parse(&args[1..]) {
         Ok(m) => m,
         Err(f) => {
-            writeln!(stderr(), "{}\n", f).unwrap();
+            eprintln!("{}", f);
             usage(&opts);
         }
     };

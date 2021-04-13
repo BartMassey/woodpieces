@@ -7,8 +7,8 @@
 
 //! Position evaluation, both full and incremental.
 
-use board::*;
-use posn::*;
+use crate::board::*;
+use crate::posn::*;
 
 use std::fmt;
 use std::cmp::Ordering;
@@ -80,12 +80,12 @@ impl Ord for PosnValue {
                             Greater
                         },
                     Playing(ov) =>
-                        if sv == ov {
-                            Equal
-                        } else if sv < ov {
+                        if sv < ov {
                             Less
-                        } else {
+                        } else if sv > ov {
                             Greater
+                        } else {
+                            Equal
                         }
                 }
         }
@@ -250,9 +250,6 @@ impl PosnValue {
     /// Indicate whether the given value is final or
     /// still playing.
     pub fn terminal(self) -> bool {
-        match self {
-            Playing(_) => false,
-            _ => true
-        }
+        !matches!(self, Playing(_))
     }
 }

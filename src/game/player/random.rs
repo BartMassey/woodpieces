@@ -7,19 +7,20 @@
 
 //! Random player.
 
-use posn::*;
-use player::*;
-use eval::*;
-use myrng::*;
+use crate::posn::*;
+use crate::player::*;
+use crate::eval::*;
+use crate::myrng::*;
 
 /// The random player has no state.
+#[derive(Default)]
 pub struct RandomPlayer {}
 
 impl RandomPlayer {
     
     /// Create a new random player.
     pub fn new() -> Self {
-        RandomPlayer {}
+        Self::default()
     }
 }
         

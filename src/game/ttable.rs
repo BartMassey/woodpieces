@@ -17,12 +17,12 @@
 //! of same global depth with narrower beta window will
 //! never replace ones with wider window.
 
-use posn::*;
-use eval::*;
+use crate::posn::*;
+use crate::eval::*;
 #[cfg(test)]
-use zobrist;
+use crate::zobrist;
 #[cfg(test)]
-use moves::*;
+use crate::moves::*;
 
 /// Default ttable size: see `TTable::new()` for details.
 /// XXX Cannot be bigger than 2**31 (2 billion entries)
@@ -32,6 +32,7 @@ pub static mut TTABLE_LG_SIZE: u32 = 0;
 
 /// A ttable entry. XXX This could be compacted a lot.
 #[derive(Clone, Copy)]
+#[allow(clippy::upper_case_acronyms)]
 pub struct TTEntry {
     /// Zobrist hash of the position represented.
     pub hash: u64,
@@ -53,18 +54,17 @@ pub struct TTable {
 }
 
 impl TTable {
-    
     /// Create a new ttable of default size.
-    pub fn new() -> TTable {
+    pub fn empty() -> TTable {
         let size = 1<<unsafe{TTABLE_LG_SIZE};
         let mut contents = Vec::with_capacity(size);
         contents.resize(size, None);
-        TTable{ contents: contents }
+        TTable{ contents }
     }
     
-    pub fn default() -> Option<Box<TTable>> {
+    pub fn boxed() -> Option<Box<TTable>> {
         if unsafe{TTABLE_LG_SIZE} > 0 {
-            Some(Box::new(TTable::new()))
+            Some(Box::new(TTable::empty()))
         } else {
             None
         }
@@ -111,10 +111,10 @@ impl TTable {
         };
         let ttentry = TTEntry {
             hash: posn.hash,
-            value: value,
-            beta: beta,
-            depth: depth,
-            start_depth: start_depth
+            value,
+            beta,
+            depth,
+            start_depth,
         };
         self.contents[i] = Some(ttentry);
     }

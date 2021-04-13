@@ -6,10 +6,10 @@
 
 //! MiniChess Zobrist hashing.
 
-use board::*;
-use posn::*;
-use moves::*;
-use myrng;
+use crate::board::*;
+use crate::posn::*;
+use crate::moves::*;
+use crate::myrng;
 
 /// A Zobrist table is a big table of random numbers used for hashing a board.
 type ZobristTable = [[[[u64; NCOLORS]; NRANKS]; NCOLS]; NROWS];
@@ -22,6 +22,7 @@ static mut ZOBRIST_SIDE_BLACK: u64 = 0;
 /// using any of the methods: usually at the beginning of
 /// the program. XXX This is not checked.
 pub fn fill_table() {
+    #![allow(clippy::needless_range_loop)]
     for r in 0..NROWS {
         for c in 0..NCOLS {
             for p in 0..NRANKS {
@@ -40,6 +41,7 @@ impl Board {
 
     /// Compute the Zobrist hash of a board.
     pub fn zobrist_hash(&self) -> u64 {
+        #![allow(clippy::needless_range_loop)]
         let mut h = 0u64;
         for r in 0..NROWS {
             for c in 0..NCOLS {
@@ -48,7 +50,7 @@ impl Board {
                     Full(piece) => {
                         let p = piece.rank as usize;
                         let s = piece.color as usize;
-                        h = h ^ unsafe{ZOBRIST_TABLE[r][c][p][s]}
+                        h ^= unsafe{ ZOBRIST_TABLE[r][c][p][s] }
                     }
                 }
             }

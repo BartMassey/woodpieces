@@ -21,9 +21,9 @@ pub use self::negamax::NegamaxResult::*;
 pub use self::imcs::*;
 pub use self::id::*;
 
-use posn::*;
-use moves::*;
-use eval::*;
+use crate::posn::*;
+use crate::moves::*;
+use crate::eval::*;
 
 /// Things a player can say.
 pub enum MoveResult {

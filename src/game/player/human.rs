@@ -9,18 +9,19 @@
 
 use std::io::{stdin, stdout, Write};
 
-use posn::*;
-use player::*;
-use eval::*;
+use crate::posn::*;
+use crate::player::*;
+use crate::eval::*;
 
 /// The human player has no state.
+#[derive(Default)]
 pub struct HumanPlayer {}
 
 impl HumanPlayer {
     
     /// Create a new human player.
     pub fn new() -> Self {
-        HumanPlayer {}
+        Self::default()
     }
 }
         
