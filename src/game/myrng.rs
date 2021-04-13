@@ -17,9 +17,9 @@ static mut STATE: u64 = 0x123456789abcdef0u64;
 
 /// Produce a 48-bit pseudo-random integer.
 fn random() -> u64 {
-    let state = unsafe{STATE};
+    let state = unsafe { STATE };
     let tmp = state.wrapping_mul(2862933555777941757u64) + 3037000493u64;
-    unsafe{ STATE = tmp };
+    unsafe { STATE = tmp };
     tmp >> 16
 }
 
@@ -29,7 +29,7 @@ fn random() -> u64 {
 #[cfg(test)]
 fn sample_test(f: fn() -> u64, bits: usize) {
     let nsamples = 1000000;
-    unsafe{ STATE = 0xe23456789abcd1f0u64 };
+    unsafe { STATE = 0xe23456789abcd1f0u64 };
     let mut max_seen = f();
     let mut min_seen = max_seen;
     let mut sum: f64 = max_seen as f64;
@@ -42,7 +42,7 @@ fn sample_test(f: fn() -> u64, bits: usize) {
             min_seen = v
         };
         sum += v as f64;
-    };
+    }
     // Set up the constants.
     let nsamples = nsamples as f64;
     let range = (bits as f64).exp2();
@@ -51,7 +51,7 @@ fn sample_test(f: fn() -> u64, bits: usize) {
     // here, and then fudged by squaring to get the tests
     // to pass. Oh well.
     let p = 0.001f64;
-    let dev = (range * (1.0 - (1.0 - p).powf(1.0/nsamples))).powf(2.0);
+    let dev = (range * (1.0 - (1.0 - p).powf(1.0 / nsamples))).powf(2.0);
     let expected_mean = (range - 1.0) / 2.0;
     let expected_min = dev;
     let expected_max = range - dev;
@@ -60,8 +60,12 @@ fn sample_test(f: fn() -> u64, bits: usize) {
     let max_seen = max_seen as f64;
     let actual_mean = sum / nsamples;
     println!("range {:2.3e}  dev {:2.3e}", range, dev);
-    println!("dmean {:2.3e}  dmin {:2.3e}  dmax {:2.3e}",
-             actual_mean - expected_mean, min_seen, range - max_seen);
+    println!(
+        "dmean {:2.3e}  dmin {:2.3e}  dmax {:2.3e}",
+        actual_mean - expected_mean,
+        min_seen,
+        range - max_seen
+    );
     assert!((actual_mean - expected_mean).abs() <= 2.0 * dev);
     assert!(min_seen <= expected_min);
     assert!(max_seen >= expected_max);
@@ -87,13 +91,13 @@ fn sample_random64() {
 /// Set the PRNG seed to a known value.
 #[allow(dead_code)]
 pub fn srandom(seed: u64) {
-    unsafe{ STATE = seed }
+    unsafe { STATE = seed }
 }
 
 /// Set the PRNG seed to a system-derived value.
 #[allow(dead_code)]
 pub fn seed() {
-    unsafe{ STATE = rand::random() };
+    unsafe { STATE = rand::random() };
 }
 
 /// Return a random number in the range [0..bound).
@@ -120,7 +124,7 @@ fn shuffle_test() {
     let mut ints = Vec::new();
     for i in 0..100 {
         ints.push(i as u16);
-    };
+    }
     let mut shuffled = ints.clone();
     shuffle(&mut shuffled);
     shuffled.sort();

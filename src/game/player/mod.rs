@@ -9,21 +9,21 @@
 
 /// The players.
 mod human;
-mod random;
-mod negamax;
-mod imcs;
 mod id;
+mod imcs;
+mod negamax;
+mod random;
 
 pub use self::human::*;
-pub use self::random::*;
-pub use self::negamax::*;
-pub use self::negamax::NegamaxResult::*;
-pub use self::imcs::*;
 pub use self::id::*;
+pub use self::imcs::*;
+pub use self::negamax::NegamaxResult::*;
+pub use self::negamax::*;
+pub use self::random::*;
 
-use crate::posn::*;
-use crate::moves::*;
 use crate::eval::*;
+use crate::moves::*;
+use crate::posn::*;
 
 /// Things a player can say.
 pub enum MoveResult {
@@ -31,10 +31,9 @@ pub enum MoveResult {
     /// an evaluation, indicate it.
     NextMove(Move, Option<PosnValue>),
     /// The game is over.
-    GameOver(PosnValue)
+    GameOver(PosnValue),
 }
 pub use self::MoveResult::*;
-    
 
 /// A game player selects moves and maybe ships them
 /// externally.

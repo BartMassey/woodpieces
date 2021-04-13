@@ -14,15 +14,18 @@ pub mod game;
 pub use crate::game::*;
 
 extern crate getopts;
-use getopts::{Options, Matches};
+use getopts::{Matches, Options};
 use std::env;
-use std::process::exit;
 use std::fs::File;
+use std::process::exit;
 
 /// Play a game, displaying progress. Return the game
 /// result.
-fn play_game(posn: &mut Posn, white: &mut Box<dyn Player>, black: &mut Box<dyn Player>)
-  -> Option<Color> {
+fn play_game(
+    posn: &mut Posn,
+    white: &mut Box<dyn Player>,
+    black: &mut Box<dyn Player>,
+) -> Option<Color> {
     // XXX Apparently since result is provably only assigned
     // once, the compiler does not need it to be
     // mutable. Which is weird.
@@ -36,7 +39,7 @@ fn play_game(posn: &mut Posn, white: &mut Box<dyn Player>, black: &mut Box<dyn P
         on_move = posn.on_move;
         let selection = match on_move {
             White => white.select_move(posn),
-            Black => black.select_move(posn)
+            Black => black.select_move(posn),
         };
         match selection {
             NextMove(chosen_move, opt_value) => {
@@ -50,7 +53,7 @@ fn play_game(posn: &mut Posn, white: &mut Box<dyn Player>, black: &mut Box<dyn P
                 // Usually it will be ignored.
                 match on_move {
                     White => black.report_move(posn, chosen_move),
-                    Black => white.report_move(posn, chosen_move)
+                    Black => white.report_move(posn, chosen_move),
                 };
                 // Make the move and return the win or draw if
                 // the game is over.
@@ -62,20 +65,20 @@ fn play_game(posn: &mut Posn, white: &mut Box<dyn Player>, black: &mut Box<dyn P
                         break;
                     }
                 };
-            },
+            }
             GameOver(value) => {
                 result = value;
                 displayln!();
                 break;
             }
         };
-    };
+    }
     displayln!("{}", posn);
     match result {
         Win(_) => Some(on_move),
         Loss(_) => Some(on_move.opponent()),
         Draw => None,
-        Playing(_) => panic!("game stopped early")
+        Playing(_) => panic!("game stopped early"),
     }
 }
 
@@ -85,23 +88,27 @@ fn get_player(name: &str, color: Color, analyze: bool) -> Option<Box<dyn Player>
     let desc: Vec<&str> = name.split(':').collect();
     let get_depth = || {
         if desc.len() != 2 {
-            return None
+            return None;
         };
-        let depth = 
-            match desc[1].parse::<usize>() {
-                Ok(n) => if analyze { n - 1 } else { n },
-                Err(_) => return None
-            };
+        let depth = match desc[1].parse::<usize>() {
+            Ok(n) => {
+                if analyze {
+                    n - 1
+                } else {
+                    n
+                }
+            }
+            Err(_) => return None,
+        };
         if depth == 0 {
             eprintln!("depth must be positive");
-            return None
+            return None;
         };
         Some(depth)
     };
-    fn parse_remote<'a>(desc: &'a [&'a str])
-                    -> Option<(&'a str, &'a str, &'a str, &'a str)> {
+    fn parse_remote<'a>(desc: &'a [&'a str]) -> Option<(&'a str, &'a str, &'a str, &'a str)> {
         if desc.is_empty() {
-            return None
+            return None;
         };
         let mut result = Vec::new();
         let defaults = ["", "woodpieces", "imcs.svcs.cs.pdx.edu", "3589"];
@@ -111,15 +118,13 @@ fn get_player(name: &str, color: Color, analyze: bool) -> Option<Box<dyn Player>
             } else {
                 result.push(defaults[i])
             }
-        };
+        }
         Some((result[0], result[1], result[2], result[3]))
     }
     match desc[0] {
-        "human" => { Some(Box::new(HumanPlayer::new())) },
-        "random" => { Some(Box::new(RandomPlayer::new())) },
-        "heuristic" => {
-            Some(Box::new(NegamaxPlayer::new(1, false, color, None)))
-        },
+        "human" => Some(Box::new(HumanPlayer::new())),
+        "random" => Some(Box::new(RandomPlayer::new())),
+        "heuristic" => Some(Box::new(NegamaxPlayer::new(1, false, color, None))),
         "negamax" | "ab" => {
             if let Some(depth) = get_depth() {
                 let ab = desc[0] == "ab";
@@ -128,62 +133,71 @@ fn get_player(name: &str, color: Color, analyze: bool) -> Option<Box<dyn Player>
             } else {
                 None
             }
-        },
+        }
         "id" => {
             if desc.len() != 2 {
-                return None
+                return None;
             };
-            let time = 
-                match desc[1].parse::<f32>() {
-                    Ok(t) => t,
-                    Err(_) => return None
-                };
+            let time = match desc[1].parse::<f32>() {
+                Ok(t) => t,
+                Err(_) => return None,
+            };
             let tt = TTable::boxed();
             Some(Box::new(IDPlayer::new(Some(time), true, color, tt)))
-        },
+        }
         "offer" => {
             if desc.len() < 2 {
-                return None
+                return None;
             };
             if let Some((pass, name, host, port)) = parse_remote(&desc[1..]) {
                 Some(Box::new(IMCSPlayer::offer(
-                    name, pass, host, port, color.opponent())))
+                    name,
+                    pass,
+                    host,
+                    port,
+                    color.opponent(),
+                )))
             } else {
                 None
             }
-        },
+        }
         "accept" => {
             if desc.len() < 3 {
-                return None
+                return None;
             };
             let game_id = desc[1];
             if let Some((pass, name, host, port)) = parse_remote(&desc[2..]) {
                 Some(Box::new(IMCSPlayer::accept(
-                    name, pass, host, port, color.opponent(), game_id)))
+                    name,
+                    pass,
+                    host,
+                    port,
+                    color.opponent(),
+                    game_id,
+                )))
             } else {
                 None
             }
-        },
-        _ => None
+        }
+        _ => None,
     }
 }
 
 /// Dig the given color's player type out of the arguments
 /// and construct the player.
-fn select_player(opts: &Options, args: &Matches,
-                 color_arg: &str) -> Box<dyn Player> {
+fn select_player(opts: &Options, args: &Matches, color_arg: &str) -> Box<dyn Player> {
     let color = match color_arg {
         "white" => White,
         "black" => Black,
-        _ => panic!("bad color {}", color_arg)
+        _ => panic!("bad color {}", color_arg),
     };
     let name = match args.opt_str(color_arg) {
         Some(s) => s,
-        None => usage(opts)
+        None => usage(opts),
     };
     match get_player(&name, color, false) {
         Some(p) => p,
-        None => usage(opts)
+        None => usage(opts),
     }
 }
 
@@ -194,7 +208,7 @@ fn run_game(posn: &mut Posn, opts: &Options, args: &Matches) {
     let result = play_game(posn, &mut white, &mut black);
     match result {
         Some(color) => displayln!("{} wins", color),
-        None => displayln!("draw")
+        None => displayln!("draw"),
     }
 }
 
@@ -204,15 +218,14 @@ fn run_genmoves(posn: &mut Posn) {
     moves.sort();
     for m in moves {
         println!("{}", m);
-    };
+    }
 }
 
 fn run_analyze(posn: &mut Posn, opts: &Options, player_str: &str) {
-    let mut player =
-        match get_player(player_str, posn.on_move.opponent(), true) {
-            Some(p) => p,
-            None => usage(&opts)
-        };
+    let mut player = match get_player(player_str, posn.on_move.opponent(), true) {
+        Some(p) => p,
+        None => usage(&opts),
+    };
     let mut results = Vec::new();
     let moves = posn.movegen();
     for ref m in moves {
@@ -223,22 +236,23 @@ fn run_analyze(posn: &mut Posn, opts: &Options, player_str: &str) {
                 GameOver(v) => v,
                 _ => panic!("player did not evaluate move"),
             },
-            final_value => final_value.negate()
+            final_value => final_value.negate(),
         };
         posn.unmake_move(m, &undo);
         results.push((value, *m));
-    };
+    }
     results.sort();
     print!("{}", posn);
     for (v, m) in results {
         println!("{} ({})", m, v.negate());
-    };
+    }
 }
 
 fn usage(opts: &Options) -> ! {
     let brief = "woodpieces: usage: woodpieces [options]";
     eprint!("{}", opts.usage(brief));
-    eprint!("\nAvailable Players:\n    \
+    eprint!(
+        "\nAvailable Players:\n    \
                       human\n    \
                       random\n    \
                       heuristic\n    \
@@ -246,7 +260,8 @@ fn usage(opts: &Options) -> ! {
                       ab:<depth>\n    \
                       offer:<password>[:username[:host[:port]]]\n    \
                       accept:<game-id>:<password>\
-                      [:username[:host[:port]]]\n");
+                      [:username[:host[:port]]]\n"
+    );
     exit(1);
 }
 
@@ -261,20 +276,29 @@ fn main() {
     let mut opts = Options::new();
     opts.optopt("", "white", "white player", "PLAYER");
     opts.optopt("", "black", "black player", "PLAYER");
-    opts.optopt("", "analyze",
-                "generate moves and analysis for position and exit",
-                "PLAYER");
+    opts.optopt(
+        "",
+        "analyze",
+        "generate moves and analysis for position and exit",
+        "PLAYER",
+    );
     opts.optopt("", "posn", "read initial position", "FILE");
     opts.optflag("", "quiet", "do not display game progress");
-    opts.optopt("", "ttable",
-                "use transposition table of size 2**SIZE",
-                "SIZE");
+    opts.optopt(
+        "",
+        "ttable",
+        "use transposition table of size 2**SIZE",
+        "SIZE",
+    );
     opts.optflag("", "genmoves", "generate moves for position and exit");
     opts.optflag("", "check-eval", "check incremental eval against full");
     opts.optflag("", "check-ab", "check ab-pruned search against full");
     opts.optflag("", "shuffle", "shuffle moves in ab");
-    opts.optflag("", "no-shuffle-top",
-                 "do not shuffle moves to be returned in negamax");
+    opts.optflag(
+        "",
+        "no-shuffle-top",
+        "do not shuffle moves to be returned in negamax",
+    );
     opts.optflag("", "no-hash", "do not maintain hash (turns off ttable)");
     let matches = match opts.parse(&args[1..]) {
         Ok(m) => m,
@@ -286,58 +310,56 @@ fn main() {
 
     // Shut the program up when called for.
     if matches.opt_present("quiet") {
-        unsafe{ DISPLAY_GAME = false };
+        unsafe { DISPLAY_GAME = false };
     };
 
     // Turn on checking of incremental eval when asked for.
     if matches.opt_present("check-eval") {
-        unsafe{ CHECK_INCREMENTAL_EVAL = true };
+        unsafe { CHECK_INCREMENTAL_EVAL = true };
     };
 
     // Turn on checking of ab when asked for.
     if matches.opt_present("check-ab") {
-        unsafe{ CHECK_AB = true };
+        unsafe { CHECK_AB = true };
     };
 
     // Turn off move shuffling in ab when asked for.
     if matches.opt_present("shuffle") {
-        unsafe{ SHUFFLE_MOVES = true };
+        unsafe { SHUFFLE_MOVES = true };
     };
 
     // Turn off top-level move shuffling in negamax when asked for.
     if matches.opt_present("no-shuffle-top") {
-        unsafe{ SHUFFLE_TOP = false };
+        unsafe { SHUFFLE_TOP = false };
     };
 
     // Turn off ttables if desired.
     if let Some(lg_size_str) = matches.opt_str("ttable") {
         let lg_size = match lg_size_str.parse() {
             Ok(s) => s,
-            Err(_) => usage(&opts)
+            Err(_) => usage(&opts),
         };
-        unsafe{ TTABLE_LG_SIZE = lg_size };
+        unsafe { TTABLE_LG_SIZE = lg_size };
     };
 
     // Turn off hashing if desired. This also turns off
     // ttables, by necessity.
     if matches.opt_present("no-hash") {
-        unsafe{ TTABLE_LG_SIZE = 0 };
-        unsafe{ USE_HASH = false };
+        unsafe { TTABLE_LG_SIZE = 0 };
+        unsafe { USE_HASH = false };
     };
 
     // Get initial position.
-    let mut posn =
-        if let Some(posn_file) = matches.opt_str("posn") {
-            let mut f = File::open(posn_file)
-                .expect("could not open position file");
-            Posn::read(&mut f).expect("could not read position")
-        } else {
-            Posn::initial()
-        };
+    let mut posn = if let Some(posn_file) = matches.opt_str("posn") {
+        let mut f = File::open(posn_file).expect("could not open position file");
+        Posn::read(&mut f).expect("could not read position")
+    } else {
+        Posn::initial()
+    };
 
     // Analyze a position.
     if let Some(player_str) = matches.opt_str("analyze") {
-        unsafe{ DISPLAY_GAME = false };
+        unsafe { DISPLAY_GAME = false };
         run_analyze(&mut posn, &opts, &player_str);
         return;
     }

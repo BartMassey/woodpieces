@@ -8,8 +8,8 @@
 //! Position (state) information.
 
 use std::fmt;
-use std::str::{FromStr, from_utf8};
 use std::io::Read;
+use std::str::{from_utf8, FromStr};
 
 use crate::board::*;
 use crate::eval::*;
@@ -31,7 +31,7 @@ pub struct Posn {
     /// Value of position for side on move.
     pub posn_value: PosnValue,
     /// Zobrist hash of position.
-    pub hash: u64
+    pub hash: u64,
 }
 
 impl fmt::Display for Posn {
@@ -49,18 +49,17 @@ impl FromStr for Posn {
         let row0 = rows.next();
         let mut info = match row0 {
             Some(r) => r.split(' '),
-            None => return description_error(
-                format!("bad info line for position:\n{}", s))
+            None => return description_error(format!("bad info line for position:\n{}", s)),
         };
         // Get the move number.
         let move_num = match info.next() {
             Some(n) => n.parse()?,
-            None => return description_error("missing move number for position")
+            None => return description_error("missing move number for position"),
         };
         // Get the side on move.
         let on_move = match info.next() {
             Some(om) => om.parse()?,
-            None => return description_error("missing move player for position")
+            None => return description_error("missing move player for position"),
         };
         // Turn the board back into a string and
         // make a `Board` out of it.
@@ -72,7 +71,6 @@ impl FromStr for Posn {
 }
 
 impl Posn {
-
     /// Fill out the "extra" fields of a position record.
     pub fn new(on_move: Color, move_num: usize, board: &Board) -> Posn {
         // Build the position.
@@ -81,15 +79,14 @@ impl Posn {
             on_move,
             board: (*board).clone(),
             posn_value: Draw,
-            hash: 0
+            hash: 0,
         };
         posn.posn_value = posn.value();
-        posn.hash =
-            if unsafe{USE_HASH} {
-                posn.zobrist_hash()
-            } else {
-                0
-            };
+        posn.hash = if unsafe { USE_HASH } {
+            posn.zobrist_hash()
+        } else {
+            0
+        };
         // Return the completed position.
         posn
     }
@@ -106,13 +103,11 @@ impl Posn {
         let mut contents: Vec<u8> = Vec::new();
         match f.read_to_end(&mut contents) {
             Ok(_) => (),
-            Err(f) => return description_error(
-                        format!("could not read file: {}", f))
+            Err(f) => return description_error(format!("could not read file: {}", f)),
         };
         let posn_str = match from_utf8(&contents) {
             Ok(s) => s,
-            Err(f) => return description_error(
-                        format!("file was not valid utf-8: {}", f))
+            Err(f) => return description_error(format!("file was not valid utf-8: {}", f)),
         };
         posn_str.parse()
     }

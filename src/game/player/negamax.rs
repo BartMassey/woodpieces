@@ -7,12 +7,12 @@
 
 //! Negamax player.
 
-use crate::player::*;
 use crate::board::*;
-use crate::posn::*;
-use crate::moves::*;
 use crate::eval::*;
+use crate::moves::*;
 use crate::myrng;
+use crate::player::*;
+use crate::posn::*;
 use crate::ttable::*;
 
 use std::cmp::*;
@@ -48,7 +48,7 @@ pub struct NegamaxPlayer {
     /// Start time and duration of current search, if ID.
     pub search_timer: Option<(Instant, Duration)>,
     /// Transposition table if desired.
-    pub ttable: Option<Box<TTable>>
+    pub ttable: Option<Box<TTable>>,
 }
 
 /// Negamax returns a move at top-level and a position value
@@ -61,19 +61,17 @@ pub enum NegamaxResult {
     /// there are no moves.
     NegamaxMove(Option<Move>, PosnValue),
     /// Search timed out in ID.
-    NegamaxTimeout
+    NegamaxTimeout,
 }
 
 impl NegamaxPlayer {
-    
     /// Create a new negamax player.
-    pub fn new(search_depth: usize, ab: bool, color: Color,
-               ttable: Option<Box<TTable>>) -> Self {
+    pub fn new(search_depth: usize, ab: bool, color: Color, ttable: Option<Box<TTable>>) -> Self {
         NegamaxPlayer {
             search_depth,
             ab,
             color,
-            check_ab: unsafe{CHECK_AB},
+            check_ab: unsafe { CHECK_AB },
             nodes_searched: 0,
             search_timer: None,
             ttable,
@@ -82,16 +80,19 @@ impl NegamaxPlayer {
 
     /// Return the negamax value of the given position,
     /// pruned at the given depth.
-    pub fn negamax(&mut self, posn: &mut Posn, depth: usize,
-                   (alpha, beta): (PosnValue, PosnValue))
-                   -> NegamaxResult {
+    pub fn negamax(
+        &mut self,
+        posn: &mut Posn,
+        depth: usize,
+        (alpha, beta): (PosnValue, PosnValue),
+    ) -> NegamaxResult {
         self.nodes_searched += 1;
         // Check for timeout.
         #[allow(clippy::collapsible_if)]
         if let Some((start_time, search_duration)) = self.search_timer {
             if self.nodes_searched % TIMER_CHECK_INTERVAL == 0 {
                 if start_time.elapsed() >= search_duration {
-                    return NegamaxTimeout
+                    return NegamaxTimeout;
                 }
             }
         };
@@ -103,14 +104,14 @@ impl NegamaxPlayer {
         if !top_level {
             if let Some(ref ttable) = self.ttable {
                 if let Some(value) = ttable.lookup(posn, beta, depth, false) {
-                    return NegamaxValue(value)
+                    return NegamaxValue(value);
                 }
             }
         };
         // Depth prune.
         if depth == 0 {
             assert!(!top_level);
-            return NegamaxValue(posn.posn_value)
+            return NegamaxValue(posn.posn_value);
         };
         // Check ab if required.
         if self.ab && self.check_ab {
@@ -121,31 +122,33 @@ impl NegamaxPlayer {
                 check_ab: false,
                 nodes_searched: 0,
                 search_timer: None,
-                ttable: None
+                ttable: None,
             };
             player.check_ab = false;
             player.search_timer = None;
-            let abv =
-                match player.negamax(posn, depth, (alpha, beta)) {
-                    NegamaxMove(_, v) => v,
-                    NegamaxValue(v) => v,
-                    NegamaxTimeout => panic!("unexpected timeout in \
-                                              check_ab abv")
-                };
+            let abv = match player.negamax(posn, depth, (alpha, beta)) {
+                NegamaxMove(_, v) => v,
+                NegamaxValue(v) => v,
+                NegamaxTimeout => panic!(
+                    "unexpected timeout in \
+                                              check_ab abv"
+                ),
+            };
             player.ab = false;
-            let nmv =
-                match player.negamax(posn, depth, (Loss(0), Win(0))) {
-                    NegamaxMove(_, v) => v,
-                    NegamaxValue(v) => v,
-                    NegamaxTimeout => panic!("unexpected timeout in \
-                                              check_ab nmv")
-                };
-            if abv != nmv &&
-                (abv < beta || abv > nmv) &&
-                (abv >= alpha || abv < nmv) {
-               panic!("check_ab: d {}  abv {}  nmv {}  \
+            let nmv = match player.negamax(posn, depth, (Loss(0), Win(0))) {
+                NegamaxMove(_, v) => v,
+                NegamaxValue(v) => v,
+                NegamaxTimeout => panic!(
+                    "unexpected timeout in \
+                                              check_ab nmv"
+                ),
+            };
+            if abv != nmv && (abv < beta || abv > nmv) && (abv >= alpha || abv < nmv) {
+                panic!(
+                    "check_ab: d {}  abv {}  nmv {}  \
                        alpha {}  beta {}\n{}",
-                       depth, abv, nmv, alpha, beta, posn);
+                    depth, abv, nmv, alpha, beta, posn
+                );
             };
         };
         // Generate the moves, losing if there aren't any.
@@ -156,14 +159,13 @@ impl NegamaxPlayer {
                 ttable.insert(posn, Loss(0), alpha, beta, depth)
             };
             if top_level {
-                return NegamaxMove(None, Loss(0))
+                return NegamaxMove(None, Loss(0));
             } else {
-                return NegamaxValue(Loss(0))
+                return NegamaxValue(Loss(0));
             };
         };
         // Maybe shuffle the moves.
-        if (unsafe{SHUFFLE_TOP} && top_level) ||
-            (unsafe{SHUFFLE_MOVES} && self.ab) {
+        if (unsafe { SHUFFLE_TOP } && top_level) || (unsafe { SHUFFLE_MOVES } && self.ab) {
             myrng::shuffle(&mut moves);
         };
         // Order ttable moves first by decreasing score.
@@ -175,11 +177,9 @@ impl NegamaxPlayer {
                     let ttval = ttable.lookup(posn, beta, depth, true);
                     posn.unmake_move(m, &undo);
                     move_values.push((ttval, *m))
-                };
+                }
                 // Sort move-values in reverse order by value only.
-                move_values.sort_by(|a, b| {
-                    b.0.cmp(&a.0)
-                });
+                move_values.sort_by(|a, b| b.0.cmp(&a.0));
                 // Keep just the moves.
                 moves = move_values.iter().map(|mv| mv.1).collect();
             }
@@ -193,18 +193,17 @@ impl NegamaxPlayer {
                 Playing(_) => {
                     let alpha_m = best_value.negate();
                     let beta_m = beta.negate();
-                    let v_opp =
-                        self.negamax(posn, depth - 1, (beta_m, alpha_m));
+                    let v_opp = self.negamax(posn, depth - 1, (beta_m, alpha_m));
                     match v_opp {
                         NegamaxValue(v) => v.negate(),
                         NegamaxTimeout => {
                             posn.unmake_move(m, &undo);
                             return NegamaxTimeout;
-                        },
-                        _ => panic!("negamax returned unexpected result")
+                        }
+                        _ => panic!("negamax returned unexpected result"),
                     }
-                },
-                final_value => final_value
+                }
+                final_value => final_value,
             };
             posn.unmake_move(m, &undo);
             if best_value == Loss(0) || v > best_value {
@@ -216,12 +215,12 @@ impl NegamaxPlayer {
                     break;
                 };
             };
-        };
+        }
         // Adjust length of win or loss.
         let best_value = match best_value {
             Win(n) => Win(n + 1),
             Loss(n) => Loss(n + 1),
-            v => v
+            v => v,
         };
         // Save result in ttable.
         if let Some(ref mut ttable) = self.ttable {
@@ -236,22 +235,19 @@ impl NegamaxPlayer {
         }
     }
 }
-        
-impl Player for NegamaxPlayer {
 
+impl Player for NegamaxPlayer {
     // Select a move based on negamax value at target depth.
     // Expects to be called in an ongoing position.
     fn select_move(&mut self, posn: &mut Posn) -> MoveResult {
         assert!(posn.on_move == self.color);
         let depth = self.search_depth;
         match self.negamax(posn, depth, (Loss(0), Win(0))) {
-            NegamaxMove(None, Playing(_)) =>
-                panic!("game over in nonterminal position"),
+            NegamaxMove(None, Playing(_)) => panic!("game over in nonterminal position"),
             NegamaxMove(None, v) => GameOver(v),
             NegamaxMove(Some(m), v) => NextMove(m, Some(v)),
             NegamaxValue(_) => panic!("failed to choose a move"),
-            NegamaxTimeout => panic!("negamax_player unexpected timeout")
+            NegamaxTimeout => panic!("negamax_player unexpected timeout"),
         }
     }
-
 }

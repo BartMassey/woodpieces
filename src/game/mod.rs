@@ -8,21 +8,20 @@
 #[macro_use]
 pub mod display;
 pub mod board;
-pub mod posn;
-pub mod moves;
-pub mod player;
 pub mod eval;
+pub mod moves;
 pub mod myrng;
-pub mod zobrist;
+pub mod player;
+pub mod posn;
 pub mod ttable;
+pub mod zobrist;
 
-pub use crate::display::*;
 pub use crate::board::*;
-pub use crate::posn::*;
-pub use crate::moves::*;
-pub use crate::player::*;
+pub use crate::display::*;
 pub use crate::eval::*;
+pub use crate::moves::*;
 pub use crate::myrng::*;
-pub use crate::zobrist::*;
+pub use crate::player::*;
+pub use crate::posn::*;
 pub use crate::ttable::*;
-
+pub use crate::zobrist::*;

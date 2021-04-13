@@ -7,12 +7,12 @@
 
 //! Move generation and execution.
 
-use std::fmt;
-use std::str::FromStr;
-use crate::posn::*;
 use crate::board::*;
 use crate::eval::*;
+use crate::posn::*;
 use std::cmp::Ordering;
+use std::fmt;
+use std::str::FromStr;
 
 /// When true, verify that incremental eval gives the same
 /// answer as full eval (slow).
@@ -28,7 +28,7 @@ pub struct Loc {
     /// Row.
     pub r: usize,
     /// Column.
-    pub c: usize
+    pub c: usize,
 }
 
 impl Loc {
@@ -51,21 +51,18 @@ impl FromStr for Loc {
         // Grab the row and column numbers.
         let schars = s.as_bytes();
         if schars.len() != 2 {
-            return Err(ParseMoveError(
-              format!("location not 2 chars '{}'", s)))
+            return Err(ParseMoveError(format!("location not 2 chars '{}'", s)));
         };
         let col = schars[0] as isize - 'a' as isize;
         let row = schars[1] as isize - '1' as isize;
         // Check that everything is valid.
-        if col < 0 || col >= NCOLS as isize ||
-           row < 0 || row >= NROWS as isize {
-            return Err(ParseMoveError(
-              format!("invalid location '{}'", s)))
+        if col < 0 || col >= NCOLS as isize || row < 0 || row >= NROWS as isize {
+            return Err(ParseMoveError(format!("invalid location '{}'", s)));
         };
         // Return the new location.
         Ok(Loc {
             r: row as usize,
-            c: col as usize
+            c: col as usize,
         })
     }
 }
@@ -74,12 +71,11 @@ impl FromStr for Loc {
 /// backward from the derived order.
 impl Ord for Loc {
     fn cmp(&self, other: &Self) -> Ordering {
-        let Loc{r: rs, c: cs} = *self;
-        let Loc{r: ro, c: co} = *other;
+        let Loc { r: rs, c: cs } = *self;
+        let Loc { r: ro, c: co } = *other;
         (cs, rs).cmp(&(co, ro))
     }
 }
-
 
 impl PartialOrd for Loc {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
@@ -92,7 +88,7 @@ pub struct Move {
     /// Start location of move.
     pub start: Loc,
     /// End location of move.
-    pub end: Loc
+    pub end: Loc,
 }
 
 impl fmt::Display for Move {
@@ -108,14 +104,14 @@ impl FromStr for Move {
         let mut locs = s.split('-');
         let start = match locs.next() {
             Some(l) => l.parse()?,
-            None => return Err(ParseMoveError("move start missing".to_string()))
+            None => return Err(ParseMoveError("move start missing".to_string())),
         };
         let end = match locs.next() {
             Some(l) => l.parse()?,
-            None => return Err(ParseMoveError("move end missing".to_string()))
+            None => return Err(ParseMoveError("move end missing".to_string())),
         };
         if locs.count() != 0 {
-            return Err(ParseMoveError("garbage at end of move".to_string()))
+            return Err(ParseMoveError("garbage at end of move".to_string()));
         };
         // Return the resulting move.
         Ok(Move { start, end })
@@ -123,14 +119,15 @@ impl FromStr for Move {
 }
 
 impl Move {
-
     /// Convenience function: Make a new move directly
     /// from starting and ending coordinates.
-    pub fn new(r_start: usize, c_start: usize,
-               r_end: usize, c_end: usize) -> Move {
+    pub fn new(r_start: usize, c_start: usize, r_end: usize, c_end: usize) -> Move {
         Move {
-            start: Loc { r: r_start, c: c_start },
-            end: Loc { r: r_end, c: c_end }
+            start: Loc {
+                r: r_start,
+                c: c_start,
+            },
+            end: Loc { r: r_end, c: c_end },
         }
     }
 
@@ -147,7 +144,7 @@ enum Capture {
     /// Capture is not allowed.
     No,
     /// Non-capture is not allowed.
-    Only
+    Only,
 }
 
 /// Move undo information for `unmake_move()`.
@@ -161,11 +158,10 @@ pub struct Undo {
     /// to communicate move result.
     value: PosnValue,
     /// Prior hash.
-    hash: u64
+    hash: u64,
 }
 
 impl Board {
-
     /// Move the piece sitting at `r0`,`c0` along the vector
     /// given by `dr`, `dc`, marking each possible move thus
     /// obtained. Stop when walking off the board, after one
@@ -173,9 +169,17 @@ impl Board {
     /// possible captures depending on `capture_mode`.
     /// Found moves are added to the `moves` list.
     #[allow(clippy::too_many_arguments)]
-    fn scan(&self, on_move: Color, moves: &mut Vec<Move>,
-            r0: usize, c0: usize, dr: isize, dc: isize,
-            one_step: bool, capture_mode: Capture) {
+    fn scan(
+        &self,
+        on_move: Color,
+        moves: &mut Vec<Move>,
+        r0: usize,
+        c0: usize,
+        dr: isize,
+        dc: isize,
+        one_step: bool,
+        capture_mode: Capture,
+    ) {
         // Ensure moving one of the right color pieces.
         assert!(self.squares[r0][c0].color() == Some(on_move));
         // Set up the destination location markers.
@@ -187,41 +191,53 @@ impl Board {
             c += dc;
             // Stop if walked off the board.
             if r < 0 || r >= NROWS as isize || c < 0 || c >= NCOLS as isize {
-                break
+                break;
             };
             // Get the target square.
             let t = self.squares[r as usize][c as usize];
             // Check whether the move is legal.
-            let do_move =
-                match t {
-                    Empty => capture_mode != Capture::Only,
-                    Full(p) =>
-                        p.color == on_move.opponent() &&
-                        capture_mode != Capture::No
-                };
+            let do_move = match t {
+                Empty => capture_mode != Capture::Only,
+                Full(p) => p.color == on_move.opponent() && capture_mode != Capture::No,
+            };
             // If the move is legal, save it. Otherwise stop.
             if do_move {
                 moves.push(Move::new(r0, c0, r as usize, c as usize))
             }
             // If we have made our one move or run into something, break.
             if one_step || t != Empty {
-                break
+                break;
             };
-        };
+        }
     }
 
     // Scan in the given direction, then rotate three times
     // by 90 degrees and scan again. See `scan()`.
     #[allow(clippy::too_many_arguments)]
-    fn symscan(&self, on_move: Color, moves: &mut Vec<Move>,
-               r0: usize, c0: usize, dr: isize, dc: isize,
-               one_step: bool, capture_mode: Capture) {
+    fn symscan(
+        &self,
+        on_move: Color,
+        moves: &mut Vec<Move>,
+        r0: usize,
+        c0: usize,
+        dr: isize,
+        dc: isize,
+        one_step: bool,
+        capture_mode: Capture,
+    ) {
         let mut next_dr = dr;
         let mut next_dc = dc;
         for _ in 0..4 {
-            self.scan(on_move, moves, r0, c0,
-                      next_dr, next_dc,
-                      one_step, capture_mode);
+            self.scan(
+                on_move,
+                moves,
+                r0,
+                c0,
+                next_dr,
+                next_dc,
+                one_step,
+                capture_mode,
+            );
             // This does the 90 degree turn.
             let tmp = next_dr;
             next_dr = next_dc;
@@ -241,65 +257,151 @@ impl Board {
                 let s = self.squares[r][c];
                 match s {
                     Empty => continue,
-                    Full(piece) => if piece.color == on_move {
-                        match piece.rank {
-                            King => {
-                                self.symscan(on_move, &mut moves,
-                                             r, c, 1, 0,
-                                             true, Capture::Yes);
-                                self.symscan(on_move, &mut moves,
-                                             r, c, 1, 1,
-                                             true, Capture::Yes);
-                            },
-                            Queen => {
-                                self.symscan(on_move, &mut moves,
-                                             r, c, 1, 0,
-                                             false, Capture::Yes);
-                                self.symscan(on_move, &mut moves,
-                                             r, c, 1, 1,
-                                             false, Capture::Yes);
-                            },
-                            Rook => {
-                                self.symscan(on_move, &mut moves,
-                                             r, c, 1, 0,
-                                             false, Capture::Yes);
-                            },
-                            Bishop => {
-                                self.symscan(on_move, &mut moves,
-                                             r, c, 1, 1,
-                                             false, Capture::Yes);
-                                self.symscan(on_move, &mut moves,
-                                             r, c, 1, 0,
-                                             true, Capture::No);
-                            },
-                            Knight => {
-                                self.symscan(on_move, &mut moves,
-                                             r, c, 2, -1,
-                                             true, Capture::Yes);
-                                self.symscan(on_move, &mut moves,
-                                             r, c, 2, 1,
-                                             true, Capture::Yes);
-                            },
-                            Pawn => {
-                                let dirn = match on_move {
-                                    White => 1,
-                                    Black => -1
-                                };
-                                self.scan(on_move, &mut moves,
-                                          r, c, dirn, 0,
-                                          true, Capture::No);
-                                self.scan(on_move, &mut moves,
-                                          r, c, dirn, -1,
-                                          true, Capture::Only);
-                                self.scan(on_move, &mut moves,
-                                          r, c, dirn, 1,
-                                          true, Capture::Only);
-                            },
+                    Full(piece) => {
+                        if piece.color == on_move {
+                            match piece.rank {
+                                King => {
+                                    self.symscan(
+                                        on_move,
+                                        &mut moves,
+                                        r,
+                                        c,
+                                        1,
+                                        0,
+                                        true,
+                                        Capture::Yes,
+                                    );
+                                    self.symscan(
+                                        on_move,
+                                        &mut moves,
+                                        r,
+                                        c,
+                                        1,
+                                        1,
+                                        true,
+                                        Capture::Yes,
+                                    );
+                                }
+                                Queen => {
+                                    self.symscan(
+                                        on_move,
+                                        &mut moves,
+                                        r,
+                                        c,
+                                        1,
+                                        0,
+                                        false,
+                                        Capture::Yes,
+                                    );
+                                    self.symscan(
+                                        on_move,
+                                        &mut moves,
+                                        r,
+                                        c,
+                                        1,
+                                        1,
+                                        false,
+                                        Capture::Yes,
+                                    );
+                                }
+                                Rook => {
+                                    self.symscan(
+                                        on_move,
+                                        &mut moves,
+                                        r,
+                                        c,
+                                        1,
+                                        0,
+                                        false,
+                                        Capture::Yes,
+                                    );
+                                }
+                                Bishop => {
+                                    self.symscan(
+                                        on_move,
+                                        &mut moves,
+                                        r,
+                                        c,
+                                        1,
+                                        1,
+                                        false,
+                                        Capture::Yes,
+                                    );
+                                    self.symscan(
+                                        on_move,
+                                        &mut moves,
+                                        r,
+                                        c,
+                                        1,
+                                        0,
+                                        true,
+                                        Capture::No,
+                                    );
+                                }
+                                Knight => {
+                                    self.symscan(
+                                        on_move,
+                                        &mut moves,
+                                        r,
+                                        c,
+                                        2,
+                                        -1,
+                                        true,
+                                        Capture::Yes,
+                                    );
+                                    self.symscan(
+                                        on_move,
+                                        &mut moves,
+                                        r,
+                                        c,
+                                        2,
+                                        1,
+                                        true,
+                                        Capture::Yes,
+                                    );
+                                }
+                                Pawn => {
+                                    let dirn = match on_move {
+                                        White => 1,
+                                        Black => -1,
+                                    };
+                                    self.scan(
+                                        on_move,
+                                        &mut moves,
+                                        r,
+                                        c,
+                                        dirn,
+                                        0,
+                                        true,
+                                        Capture::No,
+                                    );
+                                    self.scan(
+                                        on_move,
+                                        &mut moves,
+                                        r,
+                                        c,
+                                        dirn,
+                                        -1,
+                                        true,
+                                        Capture::Only,
+                                    );
+                                    self.scan(
+                                        on_move,
+                                        &mut moves,
+                                        r,
+                                        c,
+                                        dirn,
+                                        1,
+                                        true,
+                                        Capture::Only,
+                                    );
+                                }
+                            }
                         }
                     }
                 }
             }
-        };
+        }
         moves
     }
 
@@ -307,9 +409,7 @@ impl Board {
     /// resulting state: a `PosnValue` of `Playing`(d)
     /// indicates a delta of d should be applied to the
     /// current value of the position.
-    pub fn make_move(&mut self, on_move: Color, move_num: usize,
-                     m: &Move, hash: u64)
-                     -> Undo {
+    pub fn make_move(&mut self, on_move: Color, move_num: usize, m: &Move, hash: u64) -> Undo {
         let ((rs, cs), (re, ce)) = m.coords();
         // Save information for update and result.
         let old_source = self.squares[rs][cs];
@@ -317,37 +417,49 @@ impl Board {
         let mut dest = old_source;
         assert!(old_source.color() == Some(on_move));
         // Handle pawn promotion.
-        if let Full(Piece{rank: Pawn, color: source_color}) = old_source {
-            if (source_color == White && re == NROWS - 1) ||
-               (source_color == Black && re == 0) {
-                   dest = Full(Piece{rank: Queen, color: source_color});
+        if let Full(Piece {
+            rank: Pawn,
+            color: source_color,
+        }) = old_source
+        {
+            if (source_color == White && re == NROWS - 1) || (source_color == Black && re == 0) {
+                dest = Full(Piece {
+                    rank: Queen,
+                    color: source_color,
+                });
             };
         };
         // Handle win by king capture, draw by number of
         // moves, and update of the position value.
-        let result =
-            if let Full(Piece{rank: King, color: dest_color}) = old_dest {
-                assert!(dest_color == on_move.opponent());
-                Win(0)
-            } else if on_move == Black && move_num >= GAME_LENGTH {
-                Draw
-            } else {
-                Playing(PosnValue::adjustment(dest, old_source, old_dest))
-            };
+        let result = if let Full(Piece {
+            rank: King,
+            color: dest_color,
+        }) = old_dest
+        {
+            assert!(dest_color == on_move.opponent());
+            Win(0)
+        } else if on_move == Black && move_num >= GAME_LENGTH {
+            Draw
+        } else {
+            Playing(PosnValue::adjustment(dest, old_source, old_dest))
+        };
         // Update the board and return the necessary
         // information.
-        let new_hash =
-            if unsafe{USE_HASH} {
-                self.zobrist_move_hash(hash, &m.start, &m.end, dest)
-            } else {
-                0
-            };
+        let new_hash = if unsafe { USE_HASH } {
+            self.zobrist_move_hash(hash, &m.start, &m.end, dest)
+        } else {
+            0
+        };
         self.squares[rs][cs] = Empty;
         self.squares[re][ce] = dest;
-        Undo{source: old_source, dest: old_dest,
-             value: result, hash: new_hash}
+        Undo {
+            source: old_source,
+            dest: old_dest,
+            value: result,
+            hash: new_hash,
+        }
     }
-        
+
     pub fn unmake_move(&mut self, m: &Move, putback: &Undo) {
         // Destructure the move and undo information.
         let ((rs, cs), (re, ce)) = m.coords();
@@ -355,11 +467,9 @@ impl Board {
         self.squares[rs][cs] = putback.source;
         self.squares[re][ce] = putback.dest;
     }
-
 }
 
 impl Posn {
-
     /// Find the moves on the board for this position.
     pub fn movegen(&self) -> Vec<Move> {
         self.board.movegen(self.on_move)
@@ -367,16 +477,20 @@ impl Posn {
 
     /// Apply the given move to the position.
     pub fn make_move(&mut self, m: &Move) -> (PosnValue, Undo) {
-        let putback =
-            self.board.make_move(self.on_move, self.move_num, m, self.hash);
-        let undo = Undo{source: putback.source, dest: putback.dest,
-                        value: self.posn_value, hash: self.hash};
-        self.hash =
-            if unsafe{USE_HASH} {
-                self.zobrist_side_change_hash(putback.hash)
-            } else {
-                0
-            };
+        let putback = self
+            .board
+            .make_move(self.on_move, self.move_num, m, self.hash);
+        let undo = Undo {
+            source: putback.source,
+            dest: putback.dest,
+            value: self.posn_value,
+            hash: self.hash,
+        };
+        self.hash = if unsafe { USE_HASH } {
+            self.zobrist_side_change_hash(putback.hash)
+        } else {
+            0
+        };
         // Adjust the position value as needed.
         let adj_v = match putback.value {
             Playing(v) => {
@@ -385,8 +499,8 @@ impl Posn {
                 } else {
                     panic!("move played after final position")
                 }
-            },
-            r => r
+            }
+            r => r,
         };
         // We're changing sides, so negate.
         self.posn_value = adj_v.negate();
@@ -394,13 +508,13 @@ impl Posn {
         match self.on_move {
             White => {
                 self.on_move = Black;
-            },
+            }
             Black => {
                 self.on_move = White;
                 self.move_num += 1;
             }
         };
-        if unsafe {CHECK_INCREMENTAL_EVAL} {
+        if unsafe { CHECK_INCREMENTAL_EVAL } {
             let val = self.value();
             if self.posn_value != val {
                 panic!("value {} eval {}\n{}", self.posn_value, val, self);
@@ -424,11 +538,10 @@ impl Posn {
                 self.on_move = Black;
                 self.move_num -= 1;
                 assert!(self.move_num > 0);
-            },
+            }
             Black => {
                 self.on_move = White;
             }
         }
     }
-
 }

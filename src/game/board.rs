@@ -3,7 +3,6 @@
 // Please see the file COPYING in the source
 // distribution of this software for license terms.
 
-
 //! Manage MiniChess boards. A board is represented as a
 //! two-dimensional array of squares in row-column order.
 //!
@@ -12,16 +11,18 @@
 //! than a `Board` structure. Conversions are offered here
 //! to avoid duplicate code.
 
-use std::fmt;
-use std::str::FromStr;
-use std::num::ParseIntError;
 use std::error::Error;
+use std::fmt;
+use std::num::ParseIntError;
+use std::str::FromStr;
 
 #[derive(Debug)]
 pub struct DescriptionError(String);
 
 pub fn description_error<R, S>(s: S) -> Result<R, DescriptionError>
-  where S: Into<String> {
+where
+    S: Into<String>,
+{
     Err(DescriptionError(s.into()))
 }
 
@@ -44,7 +45,7 @@ impl From<ParseIntError> for DescriptionError {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Square {
     Empty,
-    Full(Piece)
+    Full(Piece),
 }
 pub use self::Square::*;
 
@@ -52,7 +53,7 @@ impl fmt::Display for Square {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match *self {
             Empty => write!(f, "."),
-            Full(piece) => write!(f, "{}", piece)
+            Full(piece) => write!(f, "{}", piece),
         }
     }
 }
@@ -68,18 +69,17 @@ impl FromStr for Square {
         let c = schars[0] as char;
         match c {
             '.' => Ok(Empty),
-            _ => Ok(Full(s.parse()?))
+            _ => Ok(Full(s.parse()?)),
         }
     }
 }
 
 impl Square {
-
     /// Return the color of the piece in the square, if any.
     pub fn color(self) -> Option<Color> {
         match self {
             Empty => None,
-            Full(p) => Some(p.color)
+            Full(p) => Some(p.color),
         }
     }
 
@@ -87,7 +87,7 @@ impl Square {
     pub fn rank(self) -> Option<Rank> {
         match self {
             Empty => None,
-            Full(p) => Some(p.rank)
+            Full(p) => Some(p.rank),
         }
     }
 }
@@ -96,7 +96,10 @@ impl Square {
 /// since White moves first and this is exploited for array
 /// indexing.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Color { White, Black }
+pub enum Color {
+    White,
+    Black,
+}
 pub use self::Color::*;
 
 // XXX Rust has no way to let us derive this.
@@ -108,7 +111,7 @@ impl fmt::Display for Color {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let color = match *self {
             White => 'W',
-            Black => 'B'
+            Black => 'B',
         };
         write!(f, "{}", color)
     }
@@ -120,18 +123,17 @@ impl FromStr for Color {
         match s {
             "W" => Ok(White),
             "B" => Ok(Black),
-            _ => description_error(format!("bad color '{}'", s))
+            _ => description_error(format!("bad color '{}'", s)),
         }
     }
 }
 
 impl Color {
-
     /// Return the "opposite" of the given color.
     pub fn opponent(self) -> Color {
         match self {
             White => Black,
-            Black => White
+            Black => White,
         }
     }
 }
@@ -140,7 +142,7 @@ impl Color {
 /// leaving other characters alone. XXX Rust hates ASCII.
 fn uppercase(c: char) -> char {
     if ('a'..='z').contains(&c) {
-        return ((c as isize) - ('a' as isize) + ('A' as isize)) as u8 as char
+        return ((c as isize) - ('a' as isize) + ('A' as isize)) as u8 as char;
     };
     c
 }
@@ -149,14 +151,21 @@ fn uppercase(c: char) -> char {
 /// leaving other characters alone. XXX Rust hates ASCII.
 fn lowercase(c: char) -> char {
     if ('A'..='Z').contains(&c) {
-        return ((c as isize) - ('A' as isize) + ('a' as isize)) as u8 as char
+        return ((c as isize) - ('A' as isize) + ('a' as isize)) as u8 as char;
     };
     c
 }
 
 /// Ranks.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
-pub enum Rank { Pawn, Knight, Bishop, Rook, Queen, King }
+pub enum Rank {
+    Pawn,
+    Knight,
+    Bishop,
+    Rook,
+    Queen,
+    King,
+}
 pub use self::Rank::*;
 
 // XXX This bletchery is because Rust does not allow
@@ -175,8 +184,7 @@ const RANKS: [Rank; NRANKS] = [Pawn, Knight, Bishop, Rook, Queen, King];
 const RANK_CHARS: [char; NRANKS] = ['p', 'n', 'b', 'r', 'q', 'k'];
 
 impl Rank {
-
-    // See http://stackoverflow.com/a/21376984/364875 for 
+    // See http://stackoverflow.com/a/21376984/364875 for
     // how to build an iterator over Ranks.
 
     /// Get the rank described by the given character.
@@ -185,7 +193,7 @@ impl Rank {
         // Get and return the piece.
         for i in 0..RANK_CHARS.len() {
             if RANK_CHARS[i] == c {
-                return Ok(RANKS[i])
+                return Ok(RANKS[i]);
             }
         }
         description_error(format!("bad rank '{}'", c0))
@@ -196,7 +204,7 @@ impl Rank {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Piece {
     pub color: Color,
-    pub rank: Rank
+    pub rank: Rank,
 }
 
 /// Produce a piece string
@@ -205,7 +213,7 @@ impl fmt::Display for Piece {
         let rank_char = RANK_CHARS[self.rank as usize];
         let colored_piece = match self.color {
             White => uppercase(rank_char),
-            Black => rank_char
+            Black => rank_char,
         };
         write!(f, "{}", colored_piece)
     }
@@ -224,9 +232,9 @@ impl FromStr for Piece {
         let rank = Rank::from_char(c)?;
         // Lowercase is Black, uppercase is White.
         if ('a'..='z').contains(&c) {
-            return Ok(Piece{color: Black, rank})
+            return Ok(Piece { color: Black, rank });
         } else if ('A'..='Z').contains(&c) {
-            return Ok(Piece{color: White, rank})
+            return Ok(Piece { color: White, rank });
         };
         description_error(format!("not a piece '{}'", s))
     }
@@ -242,7 +250,7 @@ pub type BoardArray = [[Square; NCOLS]; NROWS];
 /// Board structure.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Board {
-    pub squares: BoardArray
+    pub squares: BoardArray,
 }
 
 impl fmt::Display for Board {
@@ -250,9 +258,9 @@ impl fmt::Display for Board {
         for rs in self.squares.iter().rev() {
             for s in rs.iter() {
                 write!(f, "{}", s)?;
-            };
+            }
             writeln!(f)?;
-        };
+        }
         Ok(())
     }
 }
@@ -263,7 +271,7 @@ impl FromStr for Board {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         // Get a blank board array.
         let mut board = Board {
-            squares: [[Empty; NCOLS]; NROWS]
+            squares: [[Empty; NCOLS]; NROWS],
         };
         // Split the board into rows.
         let mut rows = s.split('\n');
@@ -273,7 +281,7 @@ impl FromStr for Board {
         while r < NROWS {
             let row = match rows.next() {
                 Some(s) => s,
-                None => break
+                None => break,
             };
             c = 0;
             for s in row.chars() {
@@ -281,16 +289,14 @@ impl FromStr for Board {
                 c += 1;
             }
             if c != NCOLS {
-                return description_error(
-                   format!("bad row {} in board", row));
+                return description_error(format!("bad row {} in board", row));
             };
             r += 1;
-        };
+        }
         // Check the row count.  XXX There's a blank row at
         // the end because `split()`.
         if r != NROWS || rows.next() != Some("") || rows.next() != None {
-            return description_error(
-              format!("bad row count {} for board", r));
+            return description_error(format!("bad row count {} for board", r));
         };
         // Return the board.
         Ok(board)
@@ -298,11 +304,9 @@ impl FromStr for Board {
 }
 
 impl Board {
-
     /// Return the initial board for an official game.
     pub fn initial() -> Board {
-        let board_str =
-          "kqbnr\n\
+        let board_str = "kqbnr\n\
            ppppp\n\
            .....\n\
            .....\n\
@@ -313,6 +317,8 @@ impl Board {
 
     /// Return an empty board.
     pub fn empty() -> Board {
-        Board{squares: [[Empty; NCOLS]; NROWS]}
+        Board {
+            squares: [[Empty; NCOLS]; NROWS],
+        }
     }
 }

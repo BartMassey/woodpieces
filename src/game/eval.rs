@@ -10,9 +10,9 @@
 use crate::board::*;
 use crate::posn::*;
 
-use std::fmt;
 use std::cmp::Ordering;
 use std::cmp::Ordering::*;
+use std::fmt;
 
 /// Value of current position.
 #[derive(Clone, Copy, Debug)]
@@ -25,7 +25,7 @@ pub enum PosnValue {
     Draw,
     /// Game is still in progress, with given estimated
     /// value.
-    Playing(f32)
+    Playing(f32),
 }
 pub use self::PosnValue::*;
 
@@ -35,7 +35,7 @@ impl fmt::Display for PosnValue {
             Win(n) => write!(f, "+ [{}]", n),
             Loss(n) => write!(f, "- [{}]", n),
             Draw => write!(f, "="),
-            Playing(val) => write!(f, "{:+.2}", val)
+            Playing(val) => write!(f, "{:+.2}", val),
         }
     }
 }
@@ -43,51 +43,50 @@ impl fmt::Display for PosnValue {
 impl Ord for PosnValue {
     fn cmp(&self, other: &Self) -> Ordering {
         match *self {
-            Win(n) =>
-                match *other {
-                    Win(m) => m.cmp(&n),
-                    _ => Greater
-                },
-            Loss(n) =>
-                match *other {
-                    Loss(m) => n.cmp(&m),
-                    _ => Less
-                },
-            Draw =>
-                match *other {
-                    Win(_) => Less,
-                    Loss(_) => Greater,
-                    Draw => Equal,
-                    Playing(ov) =>
-                        if ov == 0.0 {
-                            Equal
-                        } else if ov < 0.0 {
-                            Greater
-                        } else {
-                            Less
-                        },
-                },
-            Playing(sv) =>
-                match *other {
-                    Win(_) => Less,
-                    Loss(_) => Greater,
-                    Draw =>
-                        if sv == 0.0 {
-                            Equal
-                        } else if sv < 0.0 {
-                            Less
-                        } else {
-                            Greater
-                        },
-                    Playing(ov) =>
-                        if sv < ov {
-                            Less
-                        } else if sv > ov {
-                            Greater
-                        } else {
-                            Equal
-                        }
+            Win(n) => match *other {
+                Win(m) => m.cmp(&n),
+                _ => Greater,
+            },
+            Loss(n) => match *other {
+                Loss(m) => n.cmp(&m),
+                _ => Less,
+            },
+            Draw => match *other {
+                Win(_) => Less,
+                Loss(_) => Greater,
+                Draw => Equal,
+                Playing(ov) => {
+                    if ov == 0.0 {
+                        Equal
+                    } else if ov < 0.0 {
+                        Greater
+                    } else {
+                        Less
+                    }
                 }
+            },
+            Playing(sv) => match *other {
+                Win(_) => Less,
+                Loss(_) => Greater,
+                Draw => {
+                    if sv == 0.0 {
+                        Equal
+                    } else if sv < 0.0 {
+                        Less
+                    } else {
+                        Greater
+                    }
+                }
+                Playing(ov) => {
+                    if sv < ov {
+                        Less
+                    } else if sv > ov {
+                        Greater
+                    } else {
+                        Equal
+                    }
+                }
+            },
         }
     }
 }
@@ -100,8 +99,17 @@ impl PartialOrd for PosnValue {
 
 #[test]
 fn posnvalue_ord_tests() {
-    let values = [Loss(1), Loss(2), Playing(-1.0), Playing(-0.5), Draw,
-                  Playing(0.5), Playing(1.0), Win(3), Win(2)];
+    let values = [
+        Loss(1),
+        Loss(2),
+        Playing(-1.0),
+        Playing(-0.5),
+        Draw,
+        Playing(0.5),
+        Playing(1.0),
+        Win(3),
+        Win(2),
+    ];
     for i in 0..values.len() {
         for j in 0..values.len() {
             if i < j {
@@ -111,8 +119,8 @@ fn posnvalue_ord_tests() {
             } else {
                 assert!(values[i] == values[j]);
             }
-        };
-    };
+        }
+    }
     for i in 0..values.len() {
         if values[i] < Draw {
             assert!(values[i] < Playing(0.0));
@@ -121,7 +129,7 @@ fn posnvalue_ord_tests() {
         } else {
             assert!(values[i] == Playing(0.0));
         }
-    };
+    }
 }
 
 impl PartialEq for PosnValue {
@@ -140,19 +148,17 @@ impl Eq for PosnValue {}
 const RANK_VALUES: [f32; NRANKS - 1] = [1.0, 1.5, 3.0, 4.0, 6.0];
 
 impl Piece {
-
     /// Generic material value of a piece. Should not
     /// be called with a King.
     pub fn value(self) -> f32 {
         match self.rank {
             King => panic!("king has no defined value"),
-            r => RANK_VALUES[r as usize]
+            r => RANK_VALUES[r as usize],
         }
     }
 }
 
 impl Board {
-
     /// Return the value of the board for the given side.
     pub fn value(&self, on_move: Color) -> PosnValue {
         let mut cur_value = 0.0;
@@ -165,7 +171,7 @@ impl Board {
                         let i = piece.color as usize;
                         assert!(!found_kings[i]);
                         found_kings[i] = true;
-                    },
+                    }
                     Full(piece) => {
                         let pv = piece.value();
                         if piece.color == on_move {
@@ -181,50 +187,47 @@ impl Board {
         for kc in [White, Black].iter() {
             if !found_kings[*kc as usize] {
                 if on_move == *kc {
-                    return Loss(0)
+                    return Loss(0);
                 } else {
-                    return Win(0)
+                    return Win(0);
                 }
             }
-        };
+        }
         Playing(cur_value)
     }
 }
 
 impl Posn {
-
     /// Fully evaluate position for side on move.
     pub fn value(&self) -> PosnValue {
         match self.board.value(self.on_move) {
-            Playing(v) =>
+            Playing(v) => {
                 if self.move_num > GAME_LENGTH {
                     Draw
                 } else {
                     Playing(v)
-                },
-            v => v
+                }
+            }
+            v => v,
         }
     }
-
 }
 
 impl PosnValue {
-
     /// This hard-to-name and hard-to-describe routine
     /// returns the adjustment to the position value
     /// from a given move.
-    pub fn adjustment(dest: Square, old_source: Square,
-                      old_dest: Square) -> f32 {
-
+    pub fn adjustment(dest: Square, old_source: Square, old_dest: Square) -> f32 {
         fn square_value(s: Square) -> f32 {
             match s {
                 Empty => 0.0,
-                Full(piece) =>
+                Full(piece) => {
                     if piece.rank == King {
                         0.0
                     } else {
                         piece.value()
                     }
+                }
             }
         }
 
@@ -243,7 +246,7 @@ impl PosnValue {
             Playing(s) => Playing(-s),
             Win(n) => Loss(n),
             Loss(n) => Win(n),
-            Draw => Draw
+            Draw => Draw,
         }
     }
 

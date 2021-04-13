@@ -3,7 +3,6 @@
 // Please see the file COPYING in the source
 // distribution of this software for license terms.
 
-
 //! MiniChess transposition tables.
 //!
 //! This ttable implementation uses Zobrist keying and
@@ -17,12 +16,12 @@
 //! of same global depth with narrower beta window will
 //! never replace ones with wider window.
 
-use crate::posn::*;
 use crate::eval::*;
 #[cfg(test)]
-use crate::zobrist;
-#[cfg(test)]
 use crate::moves::*;
+use crate::posn::*;
+#[cfg(test)]
+use crate::zobrist;
 
 /// Default ttable size: see `TTable::new()` for details.
 /// XXX Cannot be bigger than 2**31 (2 billion entries)
@@ -44,26 +43,26 @@ pub struct TTEntry {
     pub depth: usize,
     /// Ply at which the current node was saved, that is, "1 W" == ply 0,
     /// "1 B" == ply 1, etc.
-    pub start_depth: usize
+    pub start_depth: usize,
 }
 
 /// A ttable.
 pub struct TTable {
     /// Actual TTable entries, if hit.
-    contents: Vec<Option<TTEntry>>
+    contents: Vec<Option<TTEntry>>,
 }
 
 impl TTable {
     /// Create a new ttable of default size.
     pub fn empty() -> TTable {
-        let size = 1<<unsafe{TTABLE_LG_SIZE};
+        let size = 1 << unsafe { TTABLE_LG_SIZE };
         let mut contents = Vec::with_capacity(size);
         contents.resize(size, None);
-        TTable{ contents }
+        TTable { contents }
     }
-    
+
     pub fn boxed() -> Option<Box<TTable>> {
-        if unsafe{TTABLE_LG_SIZE} > 0 {
+        if unsafe { TTABLE_LG_SIZE } > 0 {
             Some(Box::new(TTable::empty()))
         } else {
             None
@@ -76,19 +75,24 @@ impl TTable {
     }
 
     /// Insert a state in the ttable, with all the trimmings.
-    pub fn insert(&mut self, posn: &Posn, value: PosnValue,
-                  alpha: PosnValue, beta: PosnValue,
-                  depth: usize) {
+    pub fn insert(
+        &mut self,
+        posn: &Posn,
+        value: PosnValue,
+        alpha: PosnValue,
+        beta: PosnValue,
+        depth: usize,
+    ) {
         // Don't save underestimates, because it is dangerous.
         if value < alpha {
-            return
+            return;
         }
         let i = self.compute_index(posn);
         let start_depth = posn.ply();
         // Always save final positions.
         if !value.terminal() {
             if depth <= 2 {
-                return
+                return;
             };
             if let Some(ttentry) = self.contents[i] {
                 // Never overwrite final positions. Always
@@ -97,14 +101,15 @@ impl TTable {
                     // Don't save values that reach less far than
                     // what we already have.
                     if ttentry.depth > depth {
-                        return
+                        return;
                     };
                     // Don't save values that disimprove the beta window.
-                    if ttentry.depth == depth &&
-                        ttentry.value >= ttentry.beta &&
-                        value >= beta &&
-                        ttentry.beta > beta {
-                        return        
+                    if ttentry.depth == depth
+                        && ttentry.value >= ttentry.beta
+                        && value >= beta
+                        && ttentry.beta > beta
+                    {
+                        return;
                     };
                 }
             };
@@ -120,10 +125,13 @@ impl TTable {
     }
 
     /// If posn is in the ttable, return its info.
-    pub fn lookup(&self, posn: &Posn,
-                  beta: PosnValue,
-                  depth: usize, any_hit: bool)
-                  -> Option<PosnValue> {
+    pub fn lookup(
+        &self,
+        posn: &Posn,
+        beta: PosnValue,
+        depth: usize,
+        any_hit: bool,
+    ) -> Option<PosnValue> {
         let i = self.compute_index(posn);
         self.contents[i].as_ref().and_then(|ttentry| {
             if ttentry.hash != posn.hash {
@@ -132,8 +140,7 @@ impl TTable {
                 Some(ttentry.value)
             } else if ttentry.depth < depth {
                 None
-            } else if ttentry.value < ttentry.beta ||
-                      ttentry.value >= beta {
+            } else if ttentry.value < ttentry.beta || ttentry.value >= beta {
                 Some(ttentry.value)
             } else {
                 None
@@ -152,8 +159,7 @@ impl TTable {
 #[test]
 fn check_ttable_ops() {
     zobrist::fill_table();
-    let posn_str =
-      "1 W\n\
+    let posn_str = "1 W\n\
        kqbnr\n\
        pppPp\n\
        .....\n\
@@ -161,7 +167,7 @@ fn check_ttable_ops() {
        PPP.P\n\
        RNBQK\n";
     let mut posn: Posn = posn_str.parse().expect("invalid test position");
-    unsafe{ TTABLE_LG_SIZE = 20 };
+    unsafe { TTABLE_LG_SIZE = 20 };
     let mut ttable = TTable::new();
     // Some values.
     let alpha = Playing(-3.0);
