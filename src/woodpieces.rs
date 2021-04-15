@@ -13,7 +13,6 @@
 pub mod game;
 pub use crate::game::*;
 
-extern crate getopts;
 use getopts::{Matches, Options};
 use std::env;
 use std::fs::File;
