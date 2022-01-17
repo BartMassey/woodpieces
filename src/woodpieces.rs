@@ -223,7 +223,7 @@ fn run_genmoves(posn: &mut Posn) {
 fn run_analyze(posn: &mut Posn, opts: &Options, player_str: &str) {
     let mut player = match get_player(player_str, posn.on_move.opponent(), true) {
         Some(p) => p,
-        None => usage(&opts),
+        None => usage(opts),
     };
     let mut results = Vec::new();
     let moves = posn.movegen();

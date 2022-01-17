@@ -7,12 +7,12 @@
 name = "woodpieces"
 version = "0.1.0"
 authors = ["Bart Massey <bart@cs.pdx.edu>"]
-edition = "2018"
+edition = "2021"
 
 [dependencies]
-rand = "0.8.3"
-getopts = "0.2.21"
-encoding = "0.2.33"
+rand = "0.8"
+getopts = "0.2"
+encoding = "0.2"
 
 [dependencies.multiset]
 git = "http://github.com/BartMassey/multiset"
