@@ -37,11 +37,11 @@ pub enum DescriptionError {
     #[error("missing on-move player for position")]
     ErrMissingOnMove,
     #[error("could not read position file: {0}")]
-    ErrBadPosnFile(std::io::Error),
+    ErrBadPosnFile(#[from] std::io::Error),
     #[error("invalid UTF-8 in position file: {0}")]
-    ErrBadPosnFileUtf8(std::str::Utf8Error),
+    ErrBadPosnFileUtf8(#[from] std::str::Utf8Error),
     #[error("invalid move number: {0}")]
-    ErrInvalidMoveNumber(std::num::ParseIntError),
+    ErrInvalidMoveNumber(#[from] std::num::ParseIntError),
 }
 pub use DescriptionError::*;
 
