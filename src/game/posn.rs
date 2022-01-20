@@ -46,21 +46,21 @@ impl FromStr for Posn {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         // Break up the position and deal with the info row.
         let mut rows = s.split('\n');
-        let row0 = rows.next();
-        let mut info = match row0 {
-            Some(r) => r.split(' '),
-            None => return description_error(format!("bad info line for position:\n{}", s)),
-        };
+        let mut info = rows
+            .next()
+            .ok_or_else(|| ErrBadInfoLine(s.into()))?
+            .split(' ');
         // Get the move number.
-        let move_num = match info.next() {
-            Some(n) => n.parse()?,
-            None => return description_error("missing move number for position"),
-        };
+        let move_num = info
+            .next()
+            .ok_or(ErrMissingMoveNumber)?
+            .parse()
+            .map_err(ErrInvalidMoveNumber)?;
         // Get the side on move.
-        let on_move = match info.next() {
-            Some(om) => om.parse()?,
-            None => return description_error("missing move player for position"),
-        };
+        let on_move = info
+            .next()
+            .ok_or(ErrMissingOnMove)?
+            .parse()?;
         // Turn the board back into a string and
         // make a `Board` out of it.
         let rows_strs: Vec<&str> = rows.collect();
@@ -101,14 +101,11 @@ impl Posn {
     /// an error.
     pub fn read(f: &mut dyn Read) -> Result<Posn, DescriptionError> {
         let mut contents: Vec<u8> = Vec::new();
-        match f.read_to_end(&mut contents) {
-            Ok(_) => (),
-            Err(f) => return description_error(format!("could not read file: {}", f)),
-        };
-        let posn_str = match from_utf8(&contents) {
-            Ok(s) => s,
-            Err(f) => return description_error(format!("file was not valid utf-8: {}", f)),
-        };
+        f
+            .read_to_end(&mut contents)
+            .map_err(ErrBadPosnFile)?;
+        let posn_str = from_utf8(&contents)
+            .map_err(ErrBadPosnFileUtf8)?;
         posn_str.parse()
     }
 

@@ -11,35 +11,39 @@
 //! than a `Board` structure. Conversions are offered here
 //! to avoid duplicate code.
 
-use std::error::Error;
 use std::fmt;
-use std::num::ParseIntError;
 use std::str::FromStr;
 
-#[derive(Debug)]
-pub struct DescriptionError(String);
+use thiserror::Error;
 
-pub fn description_error<R, S>(s: S) -> Result<R, DescriptionError>
-where
-    S: Into<String>,
-{
-    Err(DescriptionError(s.into()))
+#[derive(Debug, Error)]
+pub enum DescriptionError {
+    #[error("piece not 1 char '{0}'")]
+    ErrPieceMultipleChars(String),
+    #[error("bad color '{0}'")]
+    ErrBadColor(String),
+    #[error("bad rank '{0}'")]
+    ErrBadRank(char),
+    #[error("not a piece '{0}'")]
+    ErrNotAPiece(String),
+    #[error("bad row {0} in board")]
+    ErrBadBoardRow(String),
+    #[error("bad row count {0} for board")]
+    ErrBadBoardRowCount(usize),
+    #[error("bad info line for position:\n{0}")]
+    ErrBadInfoLine(String),
+    #[error("missing move number for position")]
+    ErrMissingMoveNumber,
+    #[error("missing on-move player for position")]
+    ErrMissingOnMove,
+    #[error("could not read position file: {0}")]
+    ErrBadPosnFile(std::io::Error),
+    #[error("invalid UTF-8 in position file: {0}")]
+    ErrBadPosnFileUtf8(std::str::Utf8Error),
+    #[error("invalid move number: {0}")]
+    ErrInvalidMoveNumber(std::num::ParseIntError),
 }
-
-impl Error for DescriptionError {}
-
-impl fmt::Display for DescriptionError {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        let &DescriptionError(ref msg) = self;
-        write!(f, "{}", msg)
-    }
-}
-
-impl From<ParseIntError> for DescriptionError {
-    fn from(err: ParseIntError) -> DescriptionError {
-        DescriptionError(format!("{}", err))
-    }
-}
+pub use DescriptionError::*;
 
 /// Squares.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -64,7 +68,7 @@ impl FromStr for Square {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let schars = s.as_bytes();
         if schars.len() != 1 {
-            return description_error(format!("piece not 1 char '{}'", s));
+            return Err(ErrPieceMultipleChars(s.into()));
         };
         let c = schars[0] as char;
         match c {
@@ -123,7 +127,7 @@ impl FromStr for Color {
         match s {
             "W" => Ok(White),
             "B" => Ok(Black),
-            _ => description_error(format!("bad color '{}'", s)),
+            _ => Err(ErrBadColor(s.into())),
         }
     }
 }
@@ -196,7 +200,7 @@ impl Rank {
                 return Ok(RANKS[i]);
             }
         }
-        description_error(format!("bad rank '{}'", c0))
+        Err(ErrBadRank(c0))
     }
 }
 
@@ -225,7 +229,7 @@ impl FromStr for Piece {
         // Get the piece character.
         let schars = s.as_bytes();
         if schars.len() != 1 {
-            return description_error(format!("piece not 1 char '{}'", s));
+            return Err(ErrPieceMultipleChars(s.into()));
         };
         let c = schars[0] as char;
         // Get the rank of the piece.
@@ -236,7 +240,7 @@ impl FromStr for Piece {
         } else if ('A'..='Z').contains(&c) {
             return Ok(Piece { color: White, rank });
         };
-        description_error(format!("not a piece '{}'", s))
+        Err(ErrNotAPiece(s.into()))
     }
 }
 
@@ -289,14 +293,14 @@ impl FromStr for Board {
                 c += 1;
             }
             if c != NCOLS {
-                return description_error(format!("bad row {} in board", row));
+                return Err(ErrBadBoardRow(row.into()));
             };
             r += 1;
         }
         // Check the row count.  XXX There's a blank row at
         // the end because `split()`.
         if r != NROWS || rows.next() != Some("") || rows.next() != None {
-            return description_error(format!("bad row count {} for board", r));
+            return Err(ErrBadBoardRowCount(r));
         };
         // Return the board.
         Ok(board)
