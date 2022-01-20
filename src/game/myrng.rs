@@ -7,7 +7,7 @@
 
 //! Global random numbers. Terrible LCG PRNG because Rust
 //! and global state.
-//! http://nuclear.llnl.gov/CNP/rng/rngman/node4.html
+//! <http://nuclear.llnl.gov/CNP/rng/rngman/node4.html>
 //! XXX Not at all thread safe.
 //! XXX Fast, not crypto-secure.
 
