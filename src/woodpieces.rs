@@ -13,7 +13,9 @@
 pub mod game;
 pub use crate::game::*;
 
+use anyhow::{anyhow, Context};
 use getopts::{Matches, Options};
+
 use std::env;
 use std::fs::File;
 use std::process::exit;
@@ -24,7 +26,7 @@ fn play_game(
     posn: &mut Posn,
     white: &mut Box<dyn Player>,
     black: &mut Box<dyn Player>,
-) -> Option<Color> {
+) -> anyhow::Result<Option<Color>> {
     // XXX Apparently since result is provably only assigned
     // once, the compiler does not need it to be
     // mutable. Which is weird.
@@ -74,10 +76,10 @@ fn play_game(
     }
     displayln!("{}", posn);
     match result {
-        Win(_) => Some(on_move),
-        Loss(_) => Some(on_move.opponent()),
-        Draw => None,
-        Playing(_) => panic!("game stopped early"),
+        Win(_) => Ok(Some(on_move)),
+        Loss(_) => Ok(Some(on_move.opponent())),
+        Draw => Ok(None),
+        Playing(_) => Err(anyhow!("game stopped early")),
     }
 }
 
@@ -201,14 +203,15 @@ fn select_player(opts: &Options, args: &Matches, color_arg: &str) -> Box<dyn Pla
 }
 
 /// Run a game and display the game result.
-fn run_game(posn: &mut Posn, opts: &Options, args: &Matches) {
+fn run_game(posn: &mut Posn, opts: &Options, args: &Matches) -> anyhow::Result<()> {
     let mut white = select_player(opts, args, "white");
     let mut black = select_player(opts, args, "black");
-    let result = play_game(posn, &mut white, &mut black);
+    let result = play_game(posn, &mut white, &mut black)?;
     match result {
         Some(color) => displayln!("{} wins", color),
         None => displayln!("draw"),
     }
+    Ok(())
 }
 
 /// Display the moves for the current position.
@@ -265,7 +268,7 @@ fn usage(opts: &Options) -> ! {
 }
 
 /// Process command-line arguments and proceed as instructed.
-fn main() {
+fn run() -> anyhow::Result<()> {
     // Set up the RNG.
     myrng::seed();
     // Set up the ttable hash data.
@@ -350,8 +353,8 @@ fn main() {
 
     // Get initial position.
     let mut posn = if let Some(posn_file) = matches.opt_str("posn") {
-        let mut f = File::open(posn_file).expect("could not open position file");
-        Posn::read(&mut f).expect("could not read position")
+        let mut f = File::open(posn_file).context("could not open position file")?;
+        Posn::read(&mut f).context("could not read position")?
     } else {
         Posn::initial()
     };
@@ -360,15 +363,22 @@ fn main() {
     if let Some(player_str) = matches.opt_str("analyze") {
         unsafe { DISPLAY_GAME = false };
         run_analyze(&mut posn, &opts, &player_str);
-        return;
+        return Ok(());
     }
 
     // Test the move generator.
     if matches.opt_present("genmoves") {
         run_genmoves(&mut posn);
-        return;
+        return Ok(());
     };
 
-    // Play a demo game.
-    run_game(&mut posn, &opts, &matches);
+    // Play a game.
+    run_game(&mut posn, &opts, &matches)
+}
+
+fn main() {
+    if let Err(e) = run() {
+        println!("woodpieces: {}", e);
+        std::process::exit(1);
+    }
 }

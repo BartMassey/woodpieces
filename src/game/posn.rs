@@ -57,10 +57,7 @@ impl FromStr for Posn {
             .parse()
             .map_err(ErrInvalidMoveNumber)?;
         // Get the side on move.
-        let on_move = info
-            .next()
-            .ok_or(ErrMissingOnMove)?
-            .parse()?;
+        let on_move = info.next().ok_or(ErrMissingOnMove)?.parse()?;
         // Turn the board back into a string and
         // make a `Board` out of it.
         let rows_strs: Vec<&str> = rows.collect();
@@ -101,11 +98,8 @@ impl Posn {
     /// an error.
     pub fn read(f: &mut dyn Read) -> Result<Posn, DescriptionError> {
         let mut contents: Vec<u8> = Vec::new();
-        f
-            .read_to_end(&mut contents)
-            .map_err(ErrBadPosnFile)?;
-        let posn_str = from_utf8(&contents)
-            .map_err(ErrBadPosnFileUtf8)?;
+        f.read_to_end(&mut contents).map_err(ErrBadPosnFile)?;
+        let posn_str = from_utf8(&contents).map_err(ErrBadPosnFileUtf8)?;
         posn_str.parse()
     }
 
