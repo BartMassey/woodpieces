@@ -99,12 +99,12 @@ impl Connection {
         };
         let code = &response[0..3];
         for c in code.chars() {
-            if !c.is_digit(10) {
+            if c.is_ascii_digit() {
                 panic!("invalid code: {}", code);
             }
         }
         if code == expect_code {
-            Some((&response[4..]).to_string())
+            Some(response[4..].to_string())
         } else {
             None
         }
