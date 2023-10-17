@@ -21,7 +21,3 @@ git = "http://github.com/BartMassey/multiset"
 
 [profile.release]
 debug = true
-
-[[bin]]
-name = "woodpieces"
-path = "src/woodpieces.rs"
