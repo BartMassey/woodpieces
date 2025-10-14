@@ -70,7 +70,7 @@ impl TTable {
     }
 
     fn compute_index(&self, posn: &Posn) -> usize {
-        let mask = (self.contents.len() - 1) as usize;
+        let mask = self.contents.len() - 1;
         posn.hash as usize & mask
     }
 

@@ -20,7 +20,7 @@ pub static mut CHECK_INCREMENTAL_EVAL: bool = false;
 
 /// Move parsing error.
 #[derive(Debug)]
-pub struct ParseMoveError(String);
+pub struct ParseMoveError(pub String);
 
 /// Location coordinates on the board.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -421,13 +421,12 @@ impl Board {
             rank: Pawn,
             color: source_color,
         }) = old_source
+            && ((source_color == White && re == NROWS - 1) || (source_color == Black && re == 0))
         {
-            if (source_color == White && re == NROWS - 1) || (source_color == Black && re == 0) {
-                dest = Full(Piece {
-                    rank: Queen,
-                    color: source_color,
-                });
-            };
+            dest = Full(Piece {
+                rank: Queen,
+                color: source_color,
+            });
         };
         // Handle win by king capture, draw by number of
         // moves, and update of the position value.

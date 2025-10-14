@@ -90,7 +90,7 @@ impl NegamaxPlayer {
         // Check for timeout.
         #[allow(clippy::collapsible_if)]
         if let Some((start_time, search_duration)) = self.search_timer {
-            if self.nodes_searched % TIMER_CHECK_INTERVAL == 0 {
+            if self.nodes_searched.is_multiple_of(TIMER_CHECK_INTERVAL) {
                 if start_time.elapsed() >= search_duration {
                     return NegamaxTimeout;
                 }
@@ -101,12 +101,11 @@ impl NegamaxPlayer {
         let top_level = depth == self.search_depth;
         // TTable prune. Note that a top-level prune is
         // not useful, because there is no move there.
-        if !top_level {
-            if let Some(ref ttable) = self.ttable {
-                if let Some(value) = ttable.lookup(posn, beta, depth, false) {
-                    return NegamaxValue(value);
-                }
-            }
+        if !top_level
+            && let Some(ref ttable) = self.ttable
+            && let Some(value) = ttable.lookup(posn, beta, depth, false)
+        {
+            return NegamaxValue(value);
         };
         // Depth prune.
         if depth == 0 {
@@ -169,20 +168,20 @@ impl NegamaxPlayer {
             myrng::shuffle(&mut moves);
         };
         // Order ttable moves first by decreasing score.
-        if let Some(ref ttable) = self.ttable {
-            if depth >= 2 {
-                let mut move_values = Vec::with_capacity(moves.len());
-                for ref m in moves {
-                    let (_, undo) = posn.make_move(m);
-                    let ttval = ttable.lookup(posn, beta, depth, true);
-                    posn.unmake_move(m, &undo);
-                    move_values.push((ttval, *m))
-                }
-                // Sort move-values in reverse order by value only.
-                move_values.sort_by(|a, b| b.0.cmp(&a.0));
-                // Keep just the moves.
-                moves = move_values.iter().map(|mv| mv.1).collect();
+        if let Some(ref ttable) = self.ttable
+            && depth >= 2
+        {
+            let mut move_values = Vec::with_capacity(moves.len());
+            for ref m in moves {
+                let (_, undo) = posn.make_move(m);
+                let ttval = ttable.lookup(posn, beta, depth, true);
+                posn.unmake_move(m, &undo);
+                move_values.push((ttval, *m))
             }
+            // Sort move-values in reverse order by value only.
+            move_values.sort_by(|a, b| b.0.cmp(&a.0));
+            // Keep just the moves.
+            moves = move_values.iter().map(|mv| mv.1).collect();
         };
         // The actual search.
         let mut best_value = Loss(0);
@@ -228,7 +227,7 @@ impl NegamaxPlayer {
         };
         // Report.
         if top_level {
-            assert!(best_move != None);
+            assert!(best_move.is_some());
             NegamaxMove(best_move, best_value)
         } else {
             NegamaxValue(best_value)

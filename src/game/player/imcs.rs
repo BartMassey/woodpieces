@@ -16,7 +16,7 @@ use crate::player::*;
 use crate::posn::*;
 
 use std::io::prelude::*;
-use std::io::{stderr, BufReader};
+use std::io::{BufReader, stderr};
 use std::net::TcpStream;
 use std::process::exit;
 use std::str::FromStr;
@@ -27,12 +27,12 @@ use self::encoding::{EncoderTrap, Encoding};
 
 /// Provide display of server info to stderr.
 macro_rules! report {
-    ($($a:expr),*) => (#[allow(clippy::explicit_write)] writeln!(stderr(), $($a),*).unwrap())
+    ($($a:expr_2021),*) => (#[allow(clippy::explicit_write)] writeln!(stderr(), $($a),*).unwrap())
 }
 
 /// Provide display of server failure to stderr, then exit.
 macro_rules! report_fail {
-    ($($a:expr),*) => ({#[allow(clippy::explicit_write)] writeln!(stderr(), $($a),*).unwrap(); exit(1);})
+    ($($a:expr_2021),*) => ({#[allow(clippy::explicit_write)] writeln!(stderr(), $($a),*).unwrap(); exit(1);})
 }
 
 /// Connection management.

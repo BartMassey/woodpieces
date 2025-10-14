@@ -7,13 +7,13 @@
 name = "woodpieces"
 version = "0.1.0"
 authors = ["Bart Massey <bart@cs.pdx.edu>"]
-edition = "2021"
+edition = "2024"
 
 [dependencies]
-rand = "0.8"
+rand = "0.9"
 getopts = "0.2"
 encoding = "0.2"
-thiserror = "1"
+thiserror = "2"
 anyhow = "1"
 
 [dependencies.multiset]

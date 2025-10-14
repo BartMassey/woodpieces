@@ -145,7 +145,7 @@ impl Color {
 /// Return the uppercase version of a lowercase ASCII character,
 /// leaving other characters alone. XXX Rust hates ASCII.
 fn uppercase(c: char) -> char {
-    if ('a'..='z').contains(&c) {
+    if c.is_ascii_lowercase() {
         return ((c as isize) - ('a' as isize) + ('A' as isize)) as u8 as char;
     };
     c
@@ -154,7 +154,7 @@ fn uppercase(c: char) -> char {
 /// Return the lowercase version of an uppercase ASCII character,
 /// leaving other characters alone. XXX Rust hates ASCII.
 fn lowercase(c: char) -> char {
-    if ('A'..='Z').contains(&c) {
+    if c.is_ascii_uppercase() {
         return ((c as isize) - ('A' as isize) + ('a' as isize)) as u8 as char;
     };
     c
@@ -235,9 +235,9 @@ impl FromStr for Piece {
         // Get the rank of the piece.
         let rank = Rank::from_char(c)?;
         // Lowercase is Black, uppercase is White.
-        if ('a'..='z').contains(&c) {
+        if c.is_ascii_lowercase() {
             return Ok(Piece { color: Black, rank });
-        } else if ('A'..='Z').contains(&c) {
+        } else if c.is_ascii_uppercase() {
             return Ok(Piece { color: White, rank });
         };
         Err(ErrNotAPiece(s.into()))
@@ -299,7 +299,7 @@ impl FromStr for Board {
         }
         // Check the row count.  XXX There's a blank row at
         // the end because `split()`.
-        if r != NROWS || rows.next() != Some("") || rows.next() != None {
+        if r != NROWS || rows.next() != Some("") || rows.next().is_some() {
             return Err(ErrBadBoardRowCount(r));
         };
         // Return the board.

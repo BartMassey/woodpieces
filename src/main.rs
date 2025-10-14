@@ -13,7 +13,7 @@
 pub mod game;
 pub use crate::game::*;
 
-use anyhow::{anyhow, Context};
+use anyhow::{Context, anyhow};
 use getopts::{Matches, Options};
 
 use std::env;

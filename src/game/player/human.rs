@@ -7,7 +7,7 @@
 
 //! Human "player".
 
-use std::io::{stdin, stdout, Write};
+use std::io::{Write, stdin, stdout};
 
 use crate::eval::*;
 use crate::player::*;

@@ -109,7 +109,7 @@ pub fn randint(bound: usize) -> usize {
 /// Shuffle the given vector. We do it faster than the
 /// "good" one using standard Fisher-Yates.  Vec should be
 /// smallish (less than 16 bits length).
-pub fn shuffle<T: Copy>(vec: &mut Vec<T>) {
+pub fn shuffle<T: Copy>(vec: &mut [T]) {
     let nvec = vec.len();
     for i in 0..nvec - 1 {
         let j = i + randint(nvec - i);

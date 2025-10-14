@@ -75,13 +75,13 @@ impl Player for IDPlayer {
                     return last_result.expect("id timeout with no move");
                 }
             };
-            let result = Some(NextMove(m, Some(v)));
+            let result = NextMove(m, Some(v));
             displayln!("depth {}: {} ({})", depth, m, v);
             // If we're done, we're done.
             if v.terminal() {
-                return result.expect("id stopped with no move");
+                return result;
             };
-            last_result = result;
+            last_result = Some(result);
             depth += 1;
         }
     }
