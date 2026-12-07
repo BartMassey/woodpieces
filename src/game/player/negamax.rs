@@ -209,6 +209,30 @@ impl NegamaxPlayer {
                 if top_level {
                     best_move = Some(*m);
                 };
+                // `beta` is in terms of the value this node
+                // returns, which is one ply longer than
+                // `best_value` here: see "Adjust length"
+                // below. Comparing the unadjusted value is
+                // still correct, because of parity. Inside
+                // this loop a win is an even number of plies
+                // and a loss an odd number. `beta` is an odd
+                // win, an even loss, `Win(0)` or not a win or
+                // loss at all. So:
+                //
+                // * For an odd `Win(b)`, `Win(j) >= Win(b)`
+                //   exactly when `Win(j + 1) >= Win(b)`.
+                // * `Win(0)` here is an immediate king capture,
+                //   which nothing can beat, so cutting off on
+                //   it is always right.
+                // * For losses the test can only miss a cutoff
+                //   that the adjusted value would take, which
+                //   costs time but never correctness.
+                // * Adjustment never changes a win or loss into
+                //   anything else.
+                //
+                // This was confirmed by comparing alpha-beta
+                // with full-width search on every position of
+                // several endgame tablebases.
                 if self.ab && best_value >= beta {
                     break;
                 };

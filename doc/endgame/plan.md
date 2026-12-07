@@ -1,0 +1,181 @@
+# Endgame Tablebase Plan
+Bart Massey and Claude, 2026-12-06
+
+This is the working plan for finishing `endgame.rs`, the
+endgame tablebase builder. It supersedes the "White always
+on move" representation described in `endgame.md` and in
+the old header comment of `endgame.rs`.
+
+## Starting Point
+
+In 2017 `endgame.rs` was left unfinished, and it is not
+currently built: it is not a Cargo binary target, and it is
+written against a move API that no longer exists.
+Usable pieces:
+
+* `Board::flip()`, piece-set extraction, and enumeration of
+  all placements of a piece set (with a test).
+* Argument parsing for a piece list such as `KQk`.
+* A design write-up in `endgame.md` and pseudocode in
+  `build-tablebase.pseu`.
+
+## Design Decisions
+
+The code is partly pedagogical, so clarity wins over size
+and speed until size and speed become the problem.
+
+* **Retrograde analysis by unmoving from the start.** The
+  solver works backward from decided positions using an
+  unmove generator, rather than sweeping all positions
+  forward until nothing changes.
+
+* **No symmetry pruning.** Tables store every placement of
+  the pieces with *either* side on move. Color-flip and
+  left-right mirror symmetry are used as test oracles
+  instead: a correct table must agree with itself under
+  both.
+
+* **No uncapturing.** Unmoves never put a captured piece
+  back and never unpromote a queen. A table for a piece set
+  is built only from positions with exactly that piece set.
+  Moves that capture or promote leave the table: their
+  values are looked up in previously-built tables for the
+  smaller (or queened) piece set. Tables are built
+  recursively in dependency order.
+
+* **Values are plies to game end, matching `PosnValue`.**
+  `Win(n)` means the side on move captures the king on
+  the `n`th ply from now with best play; `Loss(n)` means
+  the opponent does. A position with no legal moves is
+  `Loss(0)`, as in the search. Positions absent from a
+  table are draws.
+
+* **The move-40 rule is applied at lookup time.** A table
+  value `Win(n)` or `Loss(n)` holds in a game only if
+  `n` plies remain before the game ends; otherwise the
+  position is a draw. This is exact: a side with a forced
+  win in `n` can always avoid losing for fewer than `n`
+  plies, and no shorter forced result exists. So one table
+  serves every move number.
+
+* **Hash maps first.** Tables start as hash maps keyed by
+  board and side on move. A dense index comes later, when
+  5-piece tables need it.
+
+## The Solver
+
+For one piece set, with both sides on move:
+
+1. Enumerate every legal placement (both kings present,
+   pawns only on ranks 2–5) with each side on move.
+
+2. For each position, examine every legal move:
+   * Capturing the king is a win in 1.
+   * A capture or promotion leaves the table; look its
+     value up in the smaller table (absent means draw).
+   * Any other move stays in the table; count it as an
+     unresolved child.
+
+   From this, each position knows its shortest exit win,
+   its longest exit loss, whether some exit is a draw, and
+   how many children are unresolved.
+
+3. Process positions in order of increasing distance,
+   using one bucket per distance:
+   * A position is `Win(n)` once some child is known to be
+     `Loss(n-1)` for the opponent, and no shorter win
+     exists.
+   * A position is `Loss(n)` once every child is known to
+     be a win for the opponent and no exit is a draw; `n`
+     is one more than the longest of those wins.
+   * When a position is solved, unmove from it to find its
+     predecessors and update them. A `Loss(n)` gives each
+     predecessor a `Win(n+1)` candidate. A `Win(n)` removes
+     one unresolved child from each predecessor, and may
+     complete a predecessor's loss.
+
+4. Anything never solved is a draw and is not stored.
+
+Processing in distance order guarantees shortest wins and
+longest losses without ever revising a solved value.
+
+## Steps
+
+1. **Make it build.** Add `endgame` as a Cargo binary,
+   with the tablebase code in `src/game/tablebase.rs` so
+   the engine can use it later. Drop the `multiset`
+   dependency in favor of a small piece-count type.
+
+2. **Unmove generator.** `Board::unmovegen()` produces the
+   non-capturing, non-promoting moves the given side could
+   have just made. Test that it exactly inverts the
+   in-table forward moves, exhaustively over small piece
+   sets covering every kind of piece.
+
+3. **Solver.** Implement the algorithm above, building
+   the tables a piece set depends on recursively.
+
+4. **Verification.**
+   * Local consistency: every position's stored value must
+     equal the best value of its children. This check is
+     independent of the solver's processing order.
+   * Symmetry: values must be unchanged under color flip
+     and under left-right mirror.
+   * Search: depth-limited alpha-beta from sample positions
+     must agree with the table within its horizon.
+
+5. **Driver.** `endgame <pieces>` builds tables and reports
+   win/loss/draw counts, longest results and an example
+   deepest win, with an option to run verification.
+
+6. **Dense indexing.** Replace hash maps with an index
+   computed from piece placements, so that 5-piece tables
+   fit comfortably in memory. Still no symmetry pruning.
+
+7. **Save and load.** One binary file per piece set,
+   loaded into memory at startup.
+
+8. **Engine integration.** Consult loaded tables in
+   `negamax` before the transposition table when the piece
+   set has a table, applying the move-40 rule. With a
+   table hit at the root, play the best table move
+   instantly.
+
+9. **Coverage.** All 3- and 4-piece tables, then selected
+   5-piece tables. Rough raw sizes before the pawn-rank
+   restriction, per piece set and side on move: 4 pieces,
+   about 657k positions; 5 pieces, about 17M.
+
+## Status
+
+2026-12-06: steps 1–5 and 7 are done; step 6 is skipped
+for now. The complete set of tables with up to 4 pieces
+(66 tables) is built with `endgame --dir tablebases --all
+4 --verify`. Every table passes verification. Every table
+also agrees with depth-4 full-width search and depth-6
+alpha-beta search on 200 sampled positions each. The build
+takes about 11 minutes on one core with peak memory around
+6 GB, and the table files total 56 MB. 5-piece tables wait
+on step 6.
+
+Table files hold a text header line, `woodpieces tablebase
+<version> <material> <positions>`, then one byte per
+position in `place_all()` order, White on move before
+Black: 0 for a draw, `2n+1` for `Win(n)`, `2n+2` for
+`Loss(n)`.
+
+The longest forced win with up to 4 pieces is 73 plies,
+in `KNkp` and `KPkn`: nearly a whole 80-ply game.
+
+Some results: a lone queen, rook or bishop wins every
+position with White on move, in at most 11, 21 and 27
+plies respectively. A lone knight wins nearly all of them,
+taking up to 53 plies.
+
+## Known Related Issue
+
+The Zobrist hash, and so the transposition table, ignores
+the move number, although values near move 40 depend on it.
+Table lookups apply the move-40 rule themselves, so this
+plan does not depend on fixing that, but it should be
+fixed separately.

@@ -88,11 +88,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "multiset"
-version = "0.0.7"
-source = "git+http://github.com/BartMassey/multiset#2e6fb7bca34374dfbea58a96b4e4ea2803fa3453"
-
-[[package]]
 name = "proc-macro2"
 version = "1.0.101"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -161,6 +156,5 @@ dependencies = [
  "encoding",
  "fastrand",
  "getopts",
- "multiset",
  "thiserror",
 ]

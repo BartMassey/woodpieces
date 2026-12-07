@@ -99,7 +99,7 @@ impl Square {
 /// Sides / colors. It is important that `White` is first,
 /// since White moves first and this is exploited for array
 /// indexing.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Color {
     White,
     Black,
@@ -182,7 +182,7 @@ pub use self::Rank::*;
 pub const NRANKS: usize = 6;
 
 /// List of all the ranks.
-const RANKS: [Rank; NRANKS] = [Pawn, Knight, Bishop, Rook, Queen, King];
+pub const RANKS: [Rank; NRANKS] = [Pawn, Knight, Bishop, Rook, Queen, King];
 
 /// The names of the ranks.
 const RANK_CHARS: [char; NRANKS] = ['p', 'n', 'b', 'r', 'q', 'k'];
@@ -324,5 +324,38 @@ impl Board {
         Board {
             squares: [[Empty; NCOLS]; NROWS],
         }
+    }
+
+    /// Return the board turned upside down with the piece
+    /// colors swapped. The rules are symmetric under this
+    /// transformation: a position has the same value as its
+    /// flip with the other side on move.
+    pub fn flip(&self) -> Board {
+        let mut flipped = Board::empty();
+        for r in 0..NROWS {
+            for c in 0..NCOLS {
+                flipped.squares[NROWS - r - 1][c] = match self.squares[r][c] {
+                    Empty => Empty,
+                    Full(Piece { color, rank }) => Full(Piece {
+                        color: color.opponent(),
+                        rank,
+                    }),
+                };
+            }
+        }
+        flipped
+    }
+
+    /// Return the board reflected left-to-right. The rules
+    /// are symmetric under this transformation: a position
+    /// has the same value as its mirror image.
+    pub fn mirror(&self) -> Board {
+        let mut mirrored = Board::empty();
+        for r in 0..NROWS {
+            for c in 0..NCOLS {
+                mirrored.squares[r][NCOLS - c - 1] = self.squares[r][c];
+            }
+        }
+        mirrored
     }
 }

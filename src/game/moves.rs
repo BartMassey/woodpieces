@@ -466,6 +466,90 @@ impl Board {
         self.squares[rs][cs] = putback.source;
         self.squares[re][ce] = putback.dest;
     }
+
+    /// Generate the "unmoves" for the given side: the moves
+    /// that side could have just made to reach this board,
+    /// for retrograde analysis.
+    ///
+    /// Only moves that neither capture nor promote are
+    /// considered. An unmove never puts a captured piece
+    /// back and never turns a queen back into a pawn, so the
+    /// predecessor has exactly the same pieces as this
+    /// board.
+    ///
+    /// Each unmove is returned in forward orientation: its
+    /// `start` is the empty square the piece came from and
+    /// its `end` is the square the piece occupies now.
+    /// Applying it with `make_move()` to the predecessor
+    /// produced by `make_unmove()` gives back this board.
+    pub fn unmovegen(&self, on_move: Color) -> Vec<Move> {
+        // Every piece but the pawn moves symmetrically, so
+        // the squares it could have come from without
+        // capturing are exactly the squares it could go to
+        // now without capturing. Scanning with
+        // `Capture::No` finds them.
+        let mut retreats = Vec::new();
+        for r in 0..NROWS {
+            for c in 0..NCOLS {
+                let piece = match self.squares[r][c] {
+                    Full(piece) if piece.color == on_move => piece,
+                    _ => continue,
+                };
+                match piece.rank {
+                    King => {
+                        self.symscan(on_move, &mut retreats, r, c, 1, 0, true, Capture::No);
+                        self.symscan(on_move, &mut retreats, r, c, 1, 1, true, Capture::No);
+                    }
+                    Queen => {
+                        self.symscan(on_move, &mut retreats, r, c, 1, 0, false, Capture::No);
+                        self.symscan(on_move, &mut retreats, r, c, 1, 1, false, Capture::No);
+                    }
+                    Rook => {
+                        self.symscan(on_move, &mut retreats, r, c, 1, 0, false, Capture::No);
+                    }
+                    Bishop => {
+                        self.symscan(on_move, &mut retreats, r, c, 1, 1, false, Capture::No);
+                        self.symscan(on_move, &mut retreats, r, c, 1, 0, true, Capture::No);
+                    }
+                    Knight => {
+                        self.symscan(on_move, &mut retreats, r, c, 2, -1, true, Capture::No);
+                        self.symscan(on_move, &mut retreats, r, c, 2, 1, true, Capture::No);
+                    }
+                    Pawn => {
+                        // A pawn came from one square behind
+                        // it, by a non-capturing push. It
+                        // cannot have come from its own back
+                        // rank, where no pawn ever stands.
+                        let (back, home) = match on_move {
+                            White => (-1, 1),
+                            Black => (1, NROWS - 2),
+                        };
+                        if r != home {
+                            self.scan(on_move, &mut retreats, r, c, back, 0, true, Capture::No);
+                        }
+                    }
+                }
+            }
+        }
+        // The scans produced moves from the current square
+        // to the earlier one: turn them around.
+        retreats
+            .into_iter()
+            .map(|m| Move {
+                start: m.end,
+                end: m.start,
+            })
+            .collect()
+    }
+
+    /// Take back an unmove produced by `unmovegen()`,
+    /// returning the piece to the square it came from.
+    pub fn make_unmove(&mut self, m: &Move) {
+        let ((rs, cs), (re, ce)) = m.coords();
+        assert!(self.squares[rs][cs] == Empty);
+        self.squares[rs][cs] = self.squares[re][ce];
+        self.squares[re][ce] = Empty;
+    }
 }
 
 impl Posn {

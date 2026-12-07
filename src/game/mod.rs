@@ -12,6 +12,7 @@ pub mod eval;
 pub mod moves;
 pub mod player;
 pub mod posn;
+pub mod tablebase;
 pub mod ttable;
 pub mod zobrist;
 
@@ -21,4 +22,5 @@ pub use crate::eval::*;
 pub use crate::moves::*;
 pub use crate::player::*;
 pub use crate::posn::*;
+pub use crate::tablebase::*;
 pub use crate::ttable::*;

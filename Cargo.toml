@@ -16,8 +16,13 @@ thiserror = "2"
 anyhow = "1"
 fastrand = "2.5.0"
 
-[dependencies.multiset]
-git = "http://github.com/BartMassey/multiset"
+[[bin]]
+name = "woodpieces"
+path = "src/main.rs"
+
+[[bin]]
+name = "endgame"
+path = "src/endgame.rs"
 
 [profile.release]
 debug = true
