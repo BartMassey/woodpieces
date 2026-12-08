@@ -58,9 +58,16 @@ and speed until size and speed become the problem.
   plies, and no shorter forced result exists. So one table
   serves every move number.
 
-* **Hash maps first.** Tables start as hash maps keyed by
-  board and side on move. A dense index comes later, when
-  5-piece tables need it.
+* **Hash maps first.** Tables started as hash maps keyed
+  by board and side on move. They were replaced by a dense
+  index (step 6) when 5-piece tables needed it.
+
+* **Look tables up on disk.** A game touches only a tiny
+  part of any table, so the engine does not load tables.
+  It reads single value bytes straight from the table
+  files, keeping recent results in an LRU cache. Files are
+  read rather than memory-mapped, because mapping needs
+  `unsafe` code.
 
 ## The Solver
 
@@ -131,22 +138,58 @@ longest losses without ever revising a solved value.
 6. **Dense indexing.** Replace hash maps with an index
    computed from piece placements, so that 5-piece tables
    fit comfortably in memory. Still no symmetry pruning.
+   See "The Dense Index" below.
 
-7. **Save and load.** One binary file per piece set,
-   loaded into memory at startup.
+7. **Save and load.** One binary file per piece set. The
+   builder loads whole files; the engine reads single
+   values from them through `DiskTablebase`.
 
-8. **Engine integration.** Consult loaded tables in
-   `negamax` before the transposition table when the piece
-   set has a table, applying the move-40 rule. With a
-   table hit at the root, play the best table move
-   instantly.
+8. **Engine integration.** Consult the tables in
+   `negamax`, through `DiskTablebase`, before the
+   transposition table when the piece set has a table,
+   applying the move-40 rule. With a table hit at the
+   root, play the best table move instantly. Put this
+   behind a Cargo feature.
 
-9. **Coverage.** All 3- and 4-piece tables, then selected
-   5-piece tables. Rough raw sizes before the pawn-rank
-   restriction, per piece set and side on move: 4 pieces,
-   about 657k positions; 5 pieces, about 17M.
+9. **Coverage.** All 3- and 4-piece tables, then all
+   5-piece tables. With pawns restricted to their 20
+   squares, the 55 4-piece tables hold 57 million
+   positions (one byte each on disk) and the 220 5-piece
+   tables hold 4.6 billion; the largest table, with no
+   pawns, holds 34 million.
+
+## The Dense Index
+
+`TableIndex` in `src/game/tablebase/index.rs` numbers the
+positions of one material from 0 with no gaps, so a table
+is a plain byte array. The pieces are placed in groups of
+identical pieces: white pawns, black pawns, the other
+non-king pieces, then the kings. Each group takes a set of
+squares from those it may use that are still free. Placing
+pawns first makes the number of free squares for each
+group the same in every position, so each group has a
+fixed number of placements, `C(free, count)`. A group's
+placement is numbered with the combinatorial number
+system, which handles identical pieces without any
+special case; the group numbers are the digits of a
+mixed-radix number; and the side on move is the low bit.
+The module documentation gives the details.
 
 ## Status
+
+2026-12-07: steps 1–7 are done, and every table with up to
+5 pieces is built: 286 tables, 4.7 GB. With the dense
+index, building and verifying all tables with up to 4
+pieces takes about 3 minutes on one core with 14 MB peak
+memory. The 220 5-piece tables took about 25 minutes,
+built and verified 20 at a time in four waves by pawn
+count: a 5-piece table depends on other 5-piece tables
+only through promotion, which removes a pawn. The largest
+took 2 minutes to solve and 250 MB of memory. Every table
+passes verification, and the rebuilt 4-piece tables hold
+exactly the same values as the hash-map versions. The
+longest forced result with 5 pieces is a 212-ply loss, in
+`KNNkr` and `KRknn`. Step 8 is next.
 
 2026-12-06: steps 1–5 and 7 are done; step 6 is skipped
 for now. The complete set of tables with up to 4 pieces
@@ -160,9 +203,14 @@ on step 6.
 
 Table files hold a text header line, `woodpieces tablebase
 <version> <material> <positions>`, then one byte per
-position in `place_all()` order, White on move before
-Black: 0 for a draw, `2n+1` for `Win(n)`, `2n+2` for
-`Loss(n)`.
+position in `TableIndex` order: 0 for a draw, `n` for
+`Win(n)`, `n+2` for `Loss(n)`. This is unambiguous
+because wins always take an odd number of plies and losses
+an even number, and it holds wins up to 255 plies and
+losses up to 252. The current format is version 3. Older
+files used a different order (version 1) or a code of
+`2n+1` and `2n+2`, which overflowed at 127 plies (version
+2); they are no longer read.
 
 The longest forced win with up to 4 pieces is 73 plies,
 in `KNkp` and `KPkn`: nearly a whole 80-ply game.

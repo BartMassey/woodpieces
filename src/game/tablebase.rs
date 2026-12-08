@@ -24,8 +24,22 @@
 //! `Win(n)` or `Loss(n)` holds in a game only if at least
 //! `n` plies remain; otherwise the position is a draw.
 //!
+//! Each table is an array of one-byte value codes (see
+//! `encode_value()`), one per position, in the order given
+//! by the dense index of the `index` module. A table file
+//! is the same array after a one-line text header.
+//! `Tablebase` builds tables and holds them in memory;
+//! `DiskTablebase` looks values up in table files without
+//! loading them.
+//!
 //! See `doc/endgame/plan.md` for the design and for how
 //! the solver works.
+
+mod index;
+mod probe;
+
+pub use index::TableIndex;
+pub use probe::DiskTablebase;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -238,6 +252,9 @@ impl FromStr for Material {
 ///
 /// Identical pieces are interchangeable, so each placement
 /// is produced exactly once.
+///
+/// Tables enumerate positions with `TableIndex` instead.
+/// This simpler enumeration serves to check it.
 pub fn place_all(material: Material) -> Vec<Board> {
     /// Place the first of `pieces`, then recursively the
     /// rest, saving each completed board in `boards`. The
@@ -270,22 +287,10 @@ pub fn place_all(material: Material) -> Vec<Board> {
     boards
 }
 
-/// A position as stored in a table: the board and the side
-/// on move.
-type Key = (Board, Color);
-
-/// Every position with the given material, with each side
-/// on move, in a fixed order. Table files store values in
-/// this order, so changing it invalidates them.
-fn keys(material: Material) -> Vec<Key> {
-    place_all(material)
-        .into_iter()
-        .flat_map(|board| [(board.clone(), White), (board, Black)])
-        .collect()
-}
-
-/// Version of the table file format.
-const TABLE_FILE_VERSION: u32 = 1;
+/// Version of the table file format. Version 2 stores
+/// values in `TableIndex` order. Version 3 uses the value
+/// codes of `encode_value()`.
+const TABLE_FILE_VERSION: u32 = 3;
 
 /// Table file error.
 #[derive(Debug, Error)]
@@ -296,8 +301,6 @@ pub enum TableFileError {
     ErrTableHeader(String, String),
     #[error("table file has {0} values, expected {1}")]
     ErrTableLength(usize, usize),
-    #[error("bad value byte {0} in table file")]
-    ErrTableValue(u8),
     #[error("value {0} too long to store in table file")]
     ErrTableValueTooLong(PosnValue),
 }
@@ -312,40 +315,53 @@ fn table_header(material: Material, npositions: usize) -> String {
     )
 }
 
-/// Encode a stored value as one byte for a table file: 0
-/// for a draw, `2n+1` for `Win(n)` and `2n+2` for
-/// `Loss(n)`.
+/// The name of the table file for the given material.
+fn table_file_name(material: Material) -> String {
+    format!("{}.tb", material)
+}
+
+/// Encode a stored value as one byte: 0 for a draw, `n` for
+/// `Win(n)` and `n+2` for `Loss(n)`.
+///
+/// This works because of parity. The side on move moves on
+/// the odd plies, so it can capture the king only on an odd
+/// ply: in `Win(n)`, `n` is always odd. Likewise in
+/// `Loss(n)`, `n` is always even. So odd codes are wins and
+/// even nonzero codes are losses, and a byte holds wins up
+/// to 255 plies and losses up to 252.
 fn encode_value(value: Option<PosnValue>) -> Result<u8, TableFileError> {
     let code = match value {
         None => 0,
-        Some(Win(n)) => 2 * n + 1,
-        Some(Loss(n)) => 2 * n + 2,
+        Some(Win(n)) => {
+            assert!(n % 2 == 1, "win in an even number of plies");
+            n
+        }
+        Some(Loss(n)) => {
+            assert!(n % 2 == 0, "loss in an odd number of plies");
+            n + 2
+        }
         Some(v) => panic!("table holds non-result {}", v),
     };
     u8::try_from(code).map_err(|_| ErrTableValueTooLong(value.unwrap()))
 }
 
-/// Decode a value byte from a table file. See
-/// `encode_value()`.
-fn decode_value(code: u8) -> Result<Option<PosnValue>, TableFileError> {
-    let n = (code as usize - 1) / 2;
+/// Decode a value byte. See `encode_value()`.
+fn decode_value(code: u8) -> Option<PosnValue> {
+    let code = code as usize;
     match code {
-        0 => Ok(None),
-        // Nothing is a win in zero plies.
-        1 => Err(ErrTableValue(code)),
-        _ if code % 2 == 1 => Ok(Some(Win(n))),
-        _ => Ok(Some(Loss(n))),
+        0 => None,
+        _ if code % 2 == 1 => Some(Win(code)),
+        _ => Some(Loss(code - 2)),
     }
 }
 
 /// The solved table for one material.
 pub struct Table {
-    /// Values of the positions that are forced wins or
-    /// losses for the side on move. Every other position is
-    /// a draw.
-    values: HashMap<Key, PosnValue>,
-    /// Number of positions considered, drawn ones included.
-    pub npositions: usize,
+    /// The index giving each position's place in `codes`.
+    index: TableIndex,
+    /// The value code of every position, as given by
+    /// `encode_value()`.
+    codes: Vec<u8>,
     /// Time taken to solve or load the table.
     pub build_time: Duration,
     /// The table was loaded from a file rather than solved.
@@ -361,47 +377,56 @@ pub struct Counts {
 }
 
 impl Table {
+    /// Number of positions, drawn ones included.
+    pub fn npositions(&self) -> usize {
+        self.codes.len()
+    }
+
+    /// Value of the position with the given index.
+    fn value_at(&self, index: usize) -> PosnValue {
+        decode_value(self.codes[index]).unwrap_or(Draw)
+    }
+
+    /// Every position's index and value.
+    fn values(&self) -> impl Iterator<Item = (usize, PosnValue)> + '_ {
+        (0..self.codes.len()).map(|i| (i, self.value_at(i)))
+    }
+
     /// Count the wins, losses and draws for the side on
     /// move, over positions with the given side on move.
     pub fn counts(&self, on_move: Color) -> Counts {
         let mut counts = Counts::default();
-        for ((_, side), value) in &self.values {
-            if *side != on_move {
-                continue;
-            }
+        // White is on move at even indices, Black at odd.
+        for (_, value) in self.values().skip(on_move as usize).step_by(2) {
             match value {
                 Win(_) => counts.wins += 1,
                 Loss(_) => counts.losses += 1,
-                _ => panic!("table holds a non-result"),
+                Draw => counts.draws += 1,
+                Playing(_) => panic!("table holds a non-result"),
             }
         }
-        // Each side is on move in exactly half the
-        // positions.
-        counts.draws = self.npositions / 2 - counts.wins - counts.losses;
         counts
     }
 
     /// A won position with the longest shortest win, and
-    /// its value, if there are any won positions. Ties are
-    /// broken by the text of the position, so the choice is
-    /// repeatable.
-    pub fn deepest_win(&self) -> Option<(&Board, Color, PosnValue)> {
-        let text = |(board, on_move): &Key| format!("{}\n{}", on_move, board);
-        self.values
-            .iter()
+    /// its value, if there are any won positions. Ties go
+    /// to the lowest index, so the choice is repeatable.
+    pub fn deepest_win(&self) -> Option<(Board, Color, PosnValue)> {
+        let (i, value) = self
+            .values()
             .filter(|(_, v)| matches!(v, Win(_)))
-            .min_by(|(ka, va), (kb, vb)| va.cmp(vb).then_with(|| text(ka).cmp(&text(kb))))
-            .map(|((board, on_move), value)| (board, *on_move, *value))
+            .min_by(|(ia, va), (ib, vb)| va.cmp(vb).then(ia.cmp(ib)))?;
+        let (board, on_move) = self.index.position(i);
+        Some((board, on_move, value))
     }
 
     /// The longest loss in the table, if there are any lost
     /// positions.
     pub fn longest_loss(&self) -> Option<PosnValue> {
-        self.values
-            .values()
+        self.values()
+            .map(|(_, v)| v)
             .filter(|v| matches!(v, Loss(_)))
             .max()
-            .copied()
     }
 }
 
@@ -415,45 +440,71 @@ enum Child {
     Outside(PosnValue),
 }
 
-/// Solver bookkeeping for one position.
-#[derive(Clone, Default)]
+/// Solver bookkeeping for one position. Every field is a
+/// byte, to keep the solver's memory small: a 5-piece table
+/// has tens of millions of positions. Distances fit in a
+/// byte because table codes do (see `encode_value()`).
+#[derive(Clone, Copy, Default)]
 struct Node {
     /// Number of children inside the table whose values
     /// are not yet known.
-    unresolved: usize,
-    /// Shortest win found so far, if any.
-    best_win: Option<usize>,
+    unresolved: u8,
+    /// Shortest win found so far, or 0 if none: nothing is
+    /// a win in 0 plies.
+    best_win: u8,
     /// Longest loss among the children known so far.
-    longest_loss: usize,
+    longest_loss: u8,
     /// Some move leads outside the table to a draw, so this
     /// position can never be lost.
     can_draw: bool,
-    /// Solved value, once known.
-    value: Option<PosnValue>,
+}
+
+/// Convert a distance in plies to a byte for a `Node`.
+fn distance(n: usize) -> u8 {
+    u8::try_from(n).expect("distance too long for solver")
 }
 
 impl Node {
+    /// Note a win in `n` plies, returning true if it is the
+    /// shortest yet.
+    fn note_win(&mut self, n: usize) -> bool {
+        let n = distance(n);
+        let shorter = self.best_win == 0 || n < self.best_win;
+        if shorter {
+            self.best_win = n;
+        }
+        shorter
+    }
+
+    /// Note a child that is a win for the opponent, so that
+    /// moving there loses in `n` plies.
+    fn note_loss(&mut self, n: usize) {
+        self.longest_loss = self.longest_loss.max(distance(n));
+    }
+
     /// Record a child whose value (for the opponent) is
     /// known.
     fn note_child(&mut self, child_value: PosnValue) {
         match child_value {
             Loss(n) => {
-                let win = n + 1;
-                if self.best_win.is_none_or(|w| win < w) {
-                    self.best_win = Some(win);
-                }
+                self.note_win(n + 1);
             }
-            Win(n) => self.longest_loss = self.longest_loss.max(n + 1),
+            Win(n) => self.note_loss(n + 1),
             Draw => self.can_draw = true,
             Playing(_) => panic!("child value still playing"),
         }
     }
 
+    /// The shortest win found so far, if any.
+    fn best_win(&self) -> Option<usize> {
+        (self.best_win > 0).then_some(self.best_win as usize)
+    }
+
     /// If every child is now known to be a win for the
     /// opponent, return the length of this position's loss.
     fn completed_loss(&self) -> Option<usize> {
-        if self.unresolved == 0 && self.best_win.is_none() && !self.can_draw {
-            Some(self.longest_loss)
+        if self.unresolved == 0 && self.best_win == 0 && !self.can_draw {
+            Some(self.longest_loss as usize)
         } else {
             None
         }
@@ -461,9 +512,10 @@ impl Node {
 }
 
 /// Positions waiting to be solved, bucketed by the distance
-/// at which they will be solved.
+/// at which they will be solved. Positions are stored as
+/// 32-bit indices to save memory.
 #[derive(Default)]
-struct Buckets(Vec<Vec<usize>>);
+struct Buckets(Vec<Vec<u32>>);
 
 impl Buckets {
     /// Schedule position `i` to be looked at in round
@@ -472,7 +524,7 @@ impl Buckets {
         if self.0.len() <= distance {
             self.0.resize_with(distance + 1, Vec::new);
         }
-        self.0[distance].push(i);
+        self.0[distance].push(u32::try_from(i).expect("table too big for solver"));
     }
 }
 
@@ -506,7 +558,7 @@ impl Tablebase {
     fn table_path(&self, material: Material) -> Option<PathBuf> {
         self.dir
             .as_ref()
-            .map(|dir| dir.join(format!("{}.tb", material)))
+            .map(|dir| dir.join(table_file_name(material)))
     }
 
     /// The table for the given material, if built.
@@ -519,8 +571,7 @@ impl Tablebase {
     /// is no table for the position's material.
     pub fn value(&self, board: &Board, on_move: Color) -> Option<PosnValue> {
         let table = self.tables.get(&Material::of(board))?;
-        let value = table.values.get(&(board.clone(), on_move));
-        Some(value.copied().unwrap_or(Draw))
+        Some(table.value_at(table.index.index(board, on_move)))
     }
 
     /// Get the table for the given material into memory,
@@ -552,7 +603,7 @@ impl Tablebase {
         let path = self.table_path(material);
         let table = match path {
             Some(ref path) if path.exists() => Self::load(material, path)?,
-            _ => self.solve(material),
+            _ => self.solve(material)?,
         };
         self.tables.insert(material, table);
         if let Some(ref path) = path
@@ -570,13 +621,11 @@ impl Tablebase {
     /// save never leaves a partial table file behind.
     fn save(&self, material: Material, path: &Path) -> Result<(), TableFileError> {
         let table = &self.tables[&material];
-        let mut contents = table_header(material, table.npositions).into_bytes();
-        for key in keys(material) {
-            contents.push(encode_value(table.values.get(&key).copied())?);
-        }
+        let header = table_header(material, table.npositions());
         let temp = path.with_extension("tb.tmp");
         let mut file = fs::File::create(&temp)?;
-        file.write_all(&contents)?;
+        file.write_all(header.as_bytes())?;
+        file.write_all(&table.codes)?;
         file.sync_all()?;
         fs::rename(&temp, path)?;
         Ok(())
@@ -587,8 +636,8 @@ impl Tablebase {
     fn load(material: Material, path: &Path) -> Result<Table, TableFileError> {
         let start_time = Instant::now();
         let contents = fs::read(path)?;
-        let keys = keys(material);
-        let npositions = keys.len();
+        let index = TableIndex::new(material);
+        let npositions = index.npositions();
         let header = table_header(material, npositions);
         let Some(body) = contents.strip_prefix(header.as_bytes()) else {
             let found = contents.split(|&b| b == b'\n').next().unwrap_or(&[]);
@@ -600,15 +649,9 @@ impl Tablebase {
         if body.len() != npositions {
             return Err(ErrTableLength(body.len(), npositions));
         }
-        let mut values = HashMap::new();
-        for (key, &code) in keys.into_iter().zip(body) {
-            if let Some(value) = decode_value(code)? {
-                values.insert(key, value);
-            }
-        }
         Ok(Table {
-            values,
-            npositions,
+            index,
+            codes: body.to_vec(),
             build_time: start_time.elapsed(),
             loaded: true,
         })
@@ -636,29 +679,35 @@ impl Tablebase {
     /// Solve the table for the given material by retrograde
     /// analysis. Tables for all its exits must already be
     /// built.
-    fn solve(&self, material: Material) -> Table {
+    fn solve(&self, material: Material) -> Result<Table, TableFileError> {
         let start_time = Instant::now();
 
-        // Every position, with an index for finding
-        // predecessors.
-        let keys = keys(material);
-        let index: HashMap<&Key, usize> = keys.iter().enumerate().map(|(i, k)| (k, i)).collect();
-        let mut nodes = vec![Node::default(); keys.len()];
+        let index = TableIndex::new(material);
+        let npositions = index.npositions();
+        let mut nodes = vec![Node::default(); npositions];
+        // The solved value codes. Every solved value has a
+        // nonzero code, so a zero code means unsolved.
+        let mut codes = vec![0u8; npositions];
         let mut buckets = Buckets::default();
 
         // Look at every move from every position once. A
         // position whose result is already settled by moves
         // leaving the table is scheduled now. A position
         // with no moves at all is scheduled as `Loss(0)`.
-        for (i, (board, on_move)) in keys.iter().enumerate() {
-            let node = &mut nodes[i];
-            for m in board.movegen(*on_move) {
-                match self.classify(board, *on_move, &m) {
-                    Child::Inside => node.unresolved += 1,
+        for (i, node) in nodes.iter_mut().enumerate() {
+            let (board, on_move) = index.position(i);
+            for m in board.movegen(on_move) {
+                match self.classify(&board, on_move, &m) {
+                    Child::Inside => {
+                        node.unresolved = node
+                            .unresolved
+                            .checked_add(1)
+                            .expect("too many moves for solver");
+                    }
                     Child::Outside(value) => node.note_child(value),
                 }
             }
-            if let Some(win) = node.best_win {
+            if let Some(win) = node.best_win() {
                 buckets.schedule(win, i);
             } else if let Some(loss) = node.completed_loss() {
                 buckets.schedule(loss, i);
@@ -672,41 +721,41 @@ impl Tablebase {
         while round < buckets.0.len() {
             let scheduled = std::mem::take(&mut buckets.0[round]);
             for i in scheduled {
-                let node = &mut nodes[i];
-                if node.value.is_some() {
+                let i = i as usize;
+                if codes[i] != 0 {
                     // Already solved by a shorter win.
                     continue;
                 }
-                let value = if node.best_win == Some(round) {
+                let node = &nodes[i];
+                let value = if node.best_win() == Some(round) {
                     Win(round)
                 } else {
                     assert!(node.completed_loss() == Some(round));
                     Loss(round)
                 };
-                node.value = Some(value);
+                codes[i] = encode_value(Some(value))?;
 
                 // Tell the predecessors: the positions from
                 // which the opponent's move led here.
-                let (board, on_move) = &keys[i];
+                let (board, on_move) = index.position(i);
                 let mover = on_move.opponent();
                 for u in board.unmovegen(mover) {
                     let mut pred_board = board.clone();
                     pred_board.make_unmove(&u);
-                    let j = index[&(pred_board, mover)];
-                    let pred = &mut nodes[j];
-                    if pred.value.is_some() {
+                    let j = index.index(&pred_board, mover);
+                    if codes[j] != 0 {
                         continue;
                     }
+                    let pred = &mut nodes[j];
                     match value {
                         Loss(n) => {
-                            if pred.best_win.is_none_or(|w| n + 1 < w) {
-                                pred.best_win = Some(n + 1);
+                            if pred.note_win(n + 1) {
                                 buckets.schedule(n + 1, j);
                             }
                         }
                         Win(n) => {
                             pred.unresolved -= 1;
-                            pred.longest_loss = pred.longest_loss.max(n + 1);
+                            pred.note_loss(n + 1);
                             if let Some(loss) = pred.completed_loss() {
                                 buckets.schedule(loss, j);
                             }
@@ -718,18 +767,12 @@ impl Tablebase {
             round += 1;
         }
 
-        let npositions = keys.len();
-        let values = keys
-            .into_iter()
-            .zip(nodes)
-            .filter_map(|(key, node)| node.value.map(|v| (key, v)))
-            .collect();
-        Table {
-            values,
-            npositions,
+        Ok(Table {
+            index,
+            codes,
             build_time: start_time.elapsed(),
             loaded: false,
-        }
+        })
     }
 
     /// Check that every position of the given material has
@@ -745,38 +788,33 @@ impl Tablebase {
         let table = self
             .table(material)
             .ok_or_else(|| format!("no table for {}", material))?;
-        for board in place_all(material) {
-            for on_move in [White, Black] {
-                let mut expected = None;
-                for m in board.movegen(on_move) {
-                    let value = if board.squares[m.end.r][m.end.c].rank() == Some(King) {
-                        Win(1)
-                    } else {
-                        let mut child = board.clone();
-                        let _ = child.make_move(on_move, 1, &m, 0);
-                        match self.value(&child, on_move.opponent()) {
-                            Some(Win(n)) => Loss(n + 1),
-                            Some(Loss(n)) => Win(n + 1),
-                            Some(Draw) => Draw,
-                            _ => return Err(format!("missing child of\n{}", board)),
-                        }
-                    };
-                    if expected.is_none_or(|e| value > e) {
-                        expected = Some(value);
+        for i in 0..table.npositions() {
+            let (board, on_move) = table.index.position(i);
+            let mut expected = None;
+            for m in board.movegen(on_move) {
+                let value = if board.squares[m.end.r][m.end.c].rank() == Some(King) {
+                    Win(1)
+                } else {
+                    let mut child = board.clone();
+                    let _ = child.make_move(on_move, 1, &m, 0);
+                    match self.value(&child, on_move.opponent()) {
+                        Some(Win(n)) => Loss(n + 1),
+                        Some(Loss(n)) => Win(n + 1),
+                        Some(Draw) => Draw,
+                        _ => return Err(format!("missing child of\n{}", board)),
                     }
+                };
+                if expected.is_none_or(|e| value > e) {
+                    expected = Some(value);
                 }
-                let expected = expected.unwrap_or(Loss(0));
-                let stored = table
-                    .values
-                    .get(&(board.clone(), on_move))
-                    .copied()
-                    .unwrap_or(Draw);
-                if stored != expected {
-                    return Err(format!(
-                        "{} on move: stored {} expected {}\n{}",
-                        on_move, stored, expected, board,
-                    ));
-                }
+            }
+            let expected = expected.unwrap_or(Loss(0));
+            let stored = table.value_at(i);
+            if stored != expected {
+                return Err(format!(
+                    "{} on move: stored {} expected {}\n{}",
+                    on_move, stored, expected, board,
+                ));
             }
         }
         Ok(())
@@ -801,13 +839,17 @@ impl Tablebase {
         samples: usize,
     ) -> Result<usize, String> {
         assert!(depth > 0);
-        let keys = keys(material);
-        let samples = samples.min(keys.len());
+        let index = &self
+            .table(material)
+            .ok_or_else(|| format!("no table for {}", material))?
+            .index;
+        let npositions = index.npositions();
+        let samples = samples.min(npositions);
         for k in 0..samples {
             // Multiplicative hashing spreads the sample
             // across the table.
-            let i = ((k as u128 + 1) * 0x9e37_79b9_7f4a_7c15 % keys.len() as u128) as usize;
-            let (board, on_move) = &keys[i];
+            let i = ((k as u128 + 1) * 0x9e37_79b9_7f4a_7c15 % npositions as u128) as usize;
+            let (ref board, ref on_move) = index.position(i);
             let mut posn = Posn::new(*on_move, 1, board);
             // Searching below the player's nominal top level
             // returns a bare value, and avoids the top-level
@@ -884,14 +926,18 @@ mod tests {
             None,
             Some(Loss(0)),
             Some(Win(1)),
-            Some(Loss(126)),
-            Some(Win(127)),
+            Some(Loss(252)),
+            Some(Win(255)),
         ] {
             let code = encode_value(value).unwrap();
-            assert!(decode_value(code).unwrap() == value);
+            assert!(decode_value(code) == value);
         }
-        assert!(encode_value(Some(Loss(127))).is_err());
-        assert!(decode_value(1).is_err());
+        // Every byte decodes to a different value.
+        for code in 0..=u8::MAX {
+            assert_eq!(encode_value(decode_value(code)).unwrap(), code);
+        }
+        assert!(encode_value(Some(Loss(254))).is_err());
+        assert!(encode_value(Some(Win(257))).is_err());
     }
 
     /// Tables saved and loaded again must be unchanged, and
@@ -909,8 +955,30 @@ mod tests {
         for b in built {
             let (s, l) = (saved.table(b).unwrap(), loaded.table(b).unwrap());
             assert!(l.loaded);
-            assert!(s.npositions == l.npositions && s.values == l.values);
+            assert!(s.codes == l.codes);
         }
+        // Looking values up on disk must agree with the
+        // table in memory. The cache is small so that it
+        // evicts, and every position is looked up twice so
+        // that some come from the cache.
+        let mut disk = DiskTablebase::new(&dir, 100);
+        let table = saved.table(m).unwrap();
+        for _ in 0..2 {
+            for i in 0..table.npositions() {
+                let (board, on_move) = table.index.position(i);
+                let value = disk.value(&board, on_move).unwrap();
+                assert!(value == Some(table.value_at(i)));
+            }
+        }
+        // There is no table for a material never built.
+        let kqk: Board = "....k\n.....\n.....\n.....\n.....\nQ...K\n"
+            .parse()
+            .unwrap();
+        assert!(disk.value(&kqk, White).unwrap().is_some());
+        let krk: Board = "....k\n.....\n.....\n.....\n.....\nR...K\n"
+            .parse()
+            .unwrap();
+        assert!(disk.value(&krk, White).unwrap().is_none());
         // A damaged file is refused.
         let path = dir.join("KPk.tb");
         let mut contents = fs::read(&path).unwrap();

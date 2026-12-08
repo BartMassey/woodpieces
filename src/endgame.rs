@@ -39,7 +39,7 @@ fn report(tablebase: &Tablebase, material: Material, show: bool) {
     println!(
         "{}: {} positions ({} in {:.2}s)",
         material,
-        table.npositions,
+        table.npositions(),
         how,
         table.build_time.as_secs_f64(),
     );
@@ -130,31 +130,41 @@ fn run() -> anyhow::Result<()> {
     let mut seen = std::collections::HashSet::new();
     requested.retain(|m| seen.insert(*m));
 
-    let mut tablebase = match matches.opt_str("dir") {
-        Some(dir) => {
-            std::fs::create_dir_all(&dir)
-                .with_context(|| format!("could not create table directory {}", dir))?;
-            Tablebase::with_dir(dir)
-        }
+    let dir = matches.opt_str("dir");
+    if let Some(ref dir) = dir {
+        std::fs::create_dir_all(dir)
+            .with_context(|| format!("could not create table directory {}", dir))?;
+    }
+    let fresh_tablebase = || match dir {
+        Some(ref dir) => Tablebase::with_dir(dir),
         None => Tablebase::new(),
     };
 
-    // Get every table into memory, reporting each as it
-    // arrives.
     let show = matches.opt_present("show");
-    for &material in &requested {
-        for added in tablebase.build(material)? {
-            report(&tablebase, added, show);
-        }
-    }
-
-    // Check the requested tables.
     let samples = numeric_opt(&matches, "samples")?.unwrap_or(20);
     let searches = [
         (numeric_opt(&matches, "check-search")?, true),
         (numeric_opt(&matches, "check-full")?, false),
     ];
+    let mut tablebase = fresh_tablebase();
     for &material in &requested {
+        // With table files, start each requested table with
+        // an empty tablebase, so that memory holds only the
+        // tables it needs. Those already on disk load
+        // quickly.
+        if dir.is_some() {
+            tablebase = fresh_tablebase();
+        }
+
+        // Get the table and everything it depends on into
+        // memory, reporting each table solved, and the
+        // requested one.
+        for added in tablebase.build(material)? {
+            if added == material || !tablebase.table(added).unwrap().loaded {
+                report(&tablebase, added, show);
+            }
+        }
+        // Check the requested table.
         if matches.opt_present("verify") {
             tablebase
                 .verify(material)
