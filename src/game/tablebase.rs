@@ -20,9 +20,14 @@
 //! with best play, `Loss(n)` means the opponent does, and
 //! `Loss(0)` means the side on move has no legal move.
 //!
+//! Lengths are exact up to `MAX_EXACT_PLIES`, the length
+//! of a whole game. Every longer result is given the length
+//! `LONG`, one more.
+//!
 //! Tables ignore the move-40 draw rule. A table value
 //! `Win(n)` or `Loss(n)` holds in a game only if at least
-//! `n` plies remain; otherwise the position is a draw.
+//! `n` plies remain; otherwise the position is a draw. In
+//! particular a `LONG` result is always a draw in play.
 //!
 //! Each table is an array of one-byte value codes (see
 //! `encode_value()`), one per position, in the order given
@@ -287,10 +292,27 @@ pub fn place_all(material: Material) -> Vec<Board> {
     boards
 }
 
-/// Version of the table file format. Version 2 stores
-/// values in `TableIndex` order. Version 3 uses the value
-/// codes of `encode_value()`.
-const TABLE_FILE_VERSION: u32 = 3;
+/// Version of the table file format. Version 2 stored
+/// values in `TableIndex` order. Version 4 caps lengths at
+/// `LONG` and uses the value codes of `encode_value()`.
+const TABLE_FILE_VERSION: u32 = 4;
+
+/// The longest result, in plies, that tables record
+/// exactly: a whole game of 40 moves.
+pub const MAX_EXACT_PLIES: usize = 80;
+
+/// The length tables give every result longer than
+/// `MAX_EXACT_PLIES`. Such a result can never be reached
+/// in a game, so in play it is always a draw by the move-40
+/// rule.
+pub const LONG: usize = MAX_EXACT_PLIES + 1;
+
+/// The length of a result one ply longer than a result of
+/// `n` plies, with every length beyond `MAX_EXACT_PLIES`
+/// counted as `LONG`.
+pub fn one_ply_longer(n: usize) -> usize {
+    (n + 1).min(LONG)
+}
 
 /// Table file error.
 #[derive(Debug, Error)]
@@ -301,8 +323,8 @@ pub enum TableFileError {
     ErrTableHeader(String, String),
     #[error("table file has {0} values, expected {1}")]
     ErrTableLength(usize, usize),
-    #[error("value {0} too long to store in table file")]
-    ErrTableValueTooLong(PosnValue),
+    #[error("bad value byte {0} in table file")]
+    ErrTableValue(u8),
 }
 pub use TableFileError::*;
 
@@ -320,38 +342,37 @@ fn table_file_name(material: Material) -> String {
     format!("{}.tb", material)
 }
 
+/// The bit of a value byte that marks a loss.
+const LOSS_BIT: usize = 0x80;
+
 /// Encode a stored value as one byte: 0 for a draw, `n` for
-/// `Win(n)` and `n+2` for `Loss(n)`.
-///
-/// This works because of parity. The side on move moves on
-/// the odd plies, so it can capture the king only on an odd
-/// ply: in `Win(n)`, `n` is always odd. Likewise in
-/// `Loss(n)`, `n` is always even. So odd codes are wins and
-/// even nonzero codes are losses, and a byte holds wins up
-/// to 255 plies and losses up to 252.
-fn encode_value(value: Option<PosnValue>) -> Result<u8, TableFileError> {
+/// `Win(n)` and `LOSS_BIT + n` for `Loss(n)`. Lengths must
+/// be no more than `LONG`.
+fn encode_value(value: Option<PosnValue>) -> u8 {
     let code = match value {
         None => 0,
         Some(Win(n)) => {
-            assert!(n % 2 == 1, "win in an even number of plies");
+            assert!((1..=LONG).contains(&n), "bad win length {}", n);
             n
         }
         Some(Loss(n)) => {
-            assert!(n % 2 == 0, "loss in an odd number of plies");
-            n + 2
+            assert!(n <= LONG, "bad loss length {}", n);
+            LOSS_BIT + n
         }
         Some(v) => panic!("table holds non-result {}", v),
     };
-    u8::try_from(code).map_err(|_| ErrTableValueTooLong(value.unwrap()))
+    code as u8
 }
 
 /// Decode a value byte. See `encode_value()`.
-fn decode_value(code: u8) -> Option<PosnValue> {
-    let code = code as usize;
-    match code {
-        0 => None,
-        _ if code % 2 == 1 => Some(Win(code)),
-        _ => Some(Loss(code - 2)),
+fn decode_value(code: u8) -> Result<Option<PosnValue>, TableFileError> {
+    let n = code as usize & !LOSS_BIT;
+    let is_loss = code as usize & LOSS_BIT != 0;
+    match (is_loss, n) {
+        (false, 0) => Ok(None),
+        (false, 1..=LONG) => Ok(Some(Win(n))),
+        (true, 0..=LONG) => Ok(Some(Loss(n))),
+        _ => Err(ErrTableValue(code)),
     }
 }
 
@@ -384,7 +405,9 @@ impl Table {
 
     /// Value of the position with the given index.
     fn value_at(&self, index: usize) -> PosnValue {
-        decode_value(self.codes[index]).unwrap_or(Draw)
+        decode_value(self.codes[index])
+            .expect("bad value code in table")
+            .unwrap_or(Draw)
     }
 
     /// Every position's index and value.
@@ -443,7 +466,7 @@ enum Child {
 /// Solver bookkeeping for one position. Every field is a
 /// byte, to keep the solver's memory small: a 5-piece table
 /// has tens of millions of positions. Distances fit in a
-/// byte because table codes do (see `encode_value()`).
+/// byte because they never exceed `LONG`.
 #[derive(Clone, Copy, Default)]
 struct Node {
     /// Number of children inside the table whose values
@@ -459,9 +482,11 @@ struct Node {
     can_draw: bool,
 }
 
-/// Convert a distance in plies to a byte for a `Node`.
+/// Convert a distance in plies, at most `LONG`, to a byte
+/// for a `Node`.
 fn distance(n: usize) -> u8 {
-    u8::try_from(n).expect("distance too long for solver")
+    assert!(n <= LONG, "distance too long for solver");
+    n as u8
 }
 
 impl Node {
@@ -487,9 +512,9 @@ impl Node {
     fn note_child(&mut self, child_value: PosnValue) {
         match child_value {
             Loss(n) => {
-                self.note_win(n + 1);
+                self.note_win(one_ply_longer(n));
             }
-            Win(n) => self.note_loss(n + 1),
+            Win(n) => self.note_loss(one_ply_longer(n)),
             Draw => self.can_draw = true,
             Playing(_) => panic!("child value still playing"),
         }
@@ -603,7 +628,7 @@ impl Tablebase {
         let path = self.table_path(material);
         let table = match path {
             Some(ref path) if path.exists() => Self::load(material, path)?,
-            _ => self.solve(material)?,
+            _ => self.solve(material),
         };
         self.tables.insert(material, table);
         if let Some(ref path) = path
@@ -649,6 +674,10 @@ impl Tablebase {
         if body.len() != npositions {
             return Err(ErrTableLength(body.len(), npositions));
         }
+        // Check every code now, so that lookups need not.
+        for &code in body {
+            decode_value(code)?;
+        }
         Ok(Table {
             index,
             codes: body.to_vec(),
@@ -679,7 +708,7 @@ impl Tablebase {
     /// Solve the table for the given material by retrograde
     /// analysis. Tables for all its exits must already be
     /// built.
-    fn solve(&self, material: Material) -> Result<Table, TableFileError> {
+    fn solve(&self, material: Material) -> Table {
         let start_time = Instant::now();
 
         let index = TableIndex::new(material);
@@ -715,12 +744,14 @@ impl Tablebase {
         }
 
         // Solve positions in order of increasing distance.
-        // Everything scheduled while handling round `n` is
-        // for a later round.
+        // Everything scheduled while handling an exact round
+        // `n` is for a later round. Results one ply longer
+        // than a `LONG` one are also `LONG`, so the last
+        // round keeps growing as it is handled: it runs
+        // until its bucket is empty.
         let mut round = 0;
         while round < buckets.0.len() {
-            let scheduled = std::mem::take(&mut buckets.0[round]);
-            for i in scheduled {
+            while let Some(i) = buckets.0[round].pop() {
                 let i = i as usize;
                 if codes[i] != 0 {
                     // Already solved by a shorter win.
@@ -733,7 +764,7 @@ impl Tablebase {
                     assert!(node.completed_loss() == Some(round));
                     Loss(round)
                 };
-                codes[i] = encode_value(Some(value))?;
+                codes[i] = encode_value(Some(value));
 
                 // Tell the predecessors: the positions from
                 // which the opponent's move led here.
@@ -749,13 +780,14 @@ impl Tablebase {
                     let pred = &mut nodes[j];
                     match value {
                         Loss(n) => {
-                            if pred.note_win(n + 1) {
-                                buckets.schedule(n + 1, j);
+                            let win = one_ply_longer(n);
+                            if pred.note_win(win) {
+                                buckets.schedule(win, j);
                             }
                         }
                         Win(n) => {
                             pred.unresolved -= 1;
-                            pred.note_loss(n + 1);
+                            pred.note_loss(one_ply_longer(n));
                             if let Some(loss) = pred.completed_loss() {
                                 buckets.schedule(loss, j);
                             }
@@ -767,12 +799,12 @@ impl Tablebase {
             round += 1;
         }
 
-        Ok(Table {
+        Table {
             index,
             codes,
             build_time: start_time.elapsed(),
             loaded: false,
-        })
+        }
     }
 
     /// Check that every position of the given material has
@@ -782,8 +814,15 @@ impl Tablebase {
     /// `Loss(0)`.
     ///
     /// This check is independent of the order in which the
-    /// solver found the values. With exact distances, it
-    /// can only pass if every value is correct.
+    /// solver found the values. It can only pass if every
+    /// exact value (no longer than `MAX_EXACT_PLIES`) is
+    /// correct, and every position with an exact value is
+    /// marked with it: an exact value must rest on a chain
+    /// of strictly shorter ones, down to the end of the
+    /// game. `LONG` values are checked less strictly. A
+    /// cycle of positions that is really a draw could be
+    /// marked consistently as `LONG` wins and losses. Both
+    /// are draws in play, so this does not matter to a game.
     pub fn verify(&self, material: Material) -> Result<(), String> {
         let table = self
             .table(material)
@@ -798,8 +837,8 @@ impl Tablebase {
                     let mut child = board.clone();
                     let _ = child.make_move(on_move, 1, &m, 0);
                     match self.value(&child, on_move.opponent()) {
-                        Some(Win(n)) => Loss(n + 1),
-                        Some(Loss(n)) => Win(n + 1),
+                        Some(Win(n)) => Loss(one_ply_longer(n)),
+                        Some(Loss(n)) => Win(one_ply_longer(n)),
                         Some(Draw) => Draw,
                         _ => return Err(format!("missing child of\n{}", board)),
                     }
@@ -926,18 +965,25 @@ mod tests {
             None,
             Some(Loss(0)),
             Some(Win(1)),
-            Some(Loss(252)),
-            Some(Win(255)),
+            Some(Loss(LONG)),
+            Some(Win(LONG)),
         ] {
-            let code = encode_value(value).unwrap();
-            assert!(decode_value(code) == value);
+            assert!(decode_value(encode_value(value)).unwrap() == value);
         }
-        // Every byte decodes to a different value.
+        // Every valid byte decodes to a different value:
+        // draw, `LONG` wins and `LONG + 1` losses.
+        let mut valid = 0;
         for code in 0..=u8::MAX {
-            assert_eq!(encode_value(decode_value(code)).unwrap(), code);
+            if let Ok(value) = decode_value(code) {
+                assert_eq!(encode_value(value), code);
+                valid += 1;
+            }
         }
-        assert!(encode_value(Some(Loss(254))).is_err());
-        assert!(encode_value(Some(Win(257))).is_err());
+        assert_eq!(valid, 1 + LONG + (LONG + 1));
+        assert!(decode_value(LONG as u8 + 1).is_err());
+        assert_eq!(one_ply_longer(MAX_EXACT_PLIES - 1), MAX_EXACT_PLIES);
+        assert_eq!(one_ply_longer(MAX_EXACT_PLIES), LONG);
+        assert_eq!(one_ply_longer(LONG), LONG);
     }
 
     /// Tables saved and loaded again must be unchanged, and

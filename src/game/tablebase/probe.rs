@@ -76,7 +76,7 @@ impl TableFile {
         self.file
             .seek(SeekFrom::Start(self.offset + index as u64))?;
         self.file.read_exact(&mut code)?;
-        Ok(decode_value(code[0]).unwrap_or(Draw))
+        Ok(decode_value(code[0])?.unwrap_or(Draw))
     }
 }
 

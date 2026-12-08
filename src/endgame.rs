@@ -32,6 +32,14 @@ fn usage(opts: &Options) -> ! {
     exit(1);
 }
 
+/// Describe a table value, marking `LONG` results.
+fn describe(value: PosnValue) -> String {
+    match value {
+        Win(LONG) | Loss(LONG) => format!("{} (more than {} plies)", value, MAX_EXACT_PLIES),
+        _ => value.to_string(),
+    }
+}
+
 /// Report the contents of one table.
 fn report(tablebase: &Tablebase, material: Material, show: bool) {
     let table = tablebase.table(material).expect("table not built");
@@ -51,10 +59,10 @@ fn report(tablebase: &Tablebase, material: Material, show: bool) {
         );
     }
     if let Some(loss) = table.longest_loss() {
-        println!("  longest loss: {}", loss);
+        println!("  longest loss: {}", describe(loss));
     }
     if let Some((board, on_move, value)) = table.deepest_win() {
-        println!("  deepest win: {} for {} on move", value, on_move);
+        println!("  deepest win: {} for {} on move", describe(value), on_move);
         if show {
             print!("{}", board);
         }
