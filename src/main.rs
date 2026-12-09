@@ -64,13 +64,10 @@ fn play_game(
                 // Make the move and return the win or draw if
                 // the game is over.
                 let (move_result, _) = posn.make_move(&chosen_move);
-                match move_result {
-                    Playing(_) => (),
-                    final_result => {
-                        result = final_result;
-                        break;
-                    }
-                };
+                if let Some(end) = move_result {
+                    result = end.value();
+                    break;
+                }
             }
             GameOver(value) => {
                 result = value;
@@ -97,6 +94,7 @@ fn get_player(
     color: Color,
     analyze: bool,
     tablebase: Option<&SharedTablebase>,
+    eval: Eval,
 ) -> Option<Box<dyn Player>> {
     let tablebase = tablebase.cloned();
     let desc: Vec<&str> = name.split(':').collect();
@@ -138,13 +136,16 @@ fn get_player(
     match desc[0] {
         "human" => Some(Box::new(HumanPlayer::new())),
         "random" => Some(Box::new(RandomPlayer::new())),
-        "heuristic" => Some(Box::new(NegamaxPlayer::new(1, false, color, None))),
+        "heuristic" => {
+            let player = NegamaxPlayer::new(1, false, color, None);
+            Some(Box::new(player.with_eval(eval)))
+        }
         "negamax" | "ab" => {
             if let Some(depth) = get_depth() {
                 let ab = desc[0] == "ab";
                 let tt = TTable::boxed();
                 let player = NegamaxPlayer::new(depth, ab, color, tt);
-                Some(Box::new(player.with_tablebase(tablebase)))
+                Some(Box::new(player.with_tablebase(tablebase).with_eval(eval)))
             } else {
                 None
             }
@@ -159,7 +160,7 @@ fn get_player(
             };
             let tt = TTable::boxed();
             let player = IDPlayer::new(Some(time), true, color, tt);
-            Some(Box::new(player.with_tablebase(tablebase)))
+            Some(Box::new(player.with_tablebase(tablebase).with_eval(eval)))
         }
         "offer" => {
             if desc.len() < 2 {
@@ -199,6 +200,16 @@ fn get_player(
     }
 }
 
+/// Read the evaluation weights for searching players: from
+/// the file given with `--eval`, or else the original
+/// weights.
+fn load_eval(args: &Matches) -> anyhow::Result<Eval> {
+    match args.opt_str("eval") {
+        Some(path) => Eval::load(&path).map_err(|e| anyhow!("{}: {}", path, e)),
+        None => Ok(Eval::default()),
+    }
+}
+
 /// Dig the given color's player type out of the arguments
 /// and construct the player.
 fn select_player(
@@ -206,6 +217,7 @@ fn select_player(
     args: &Matches,
     color_arg: &str,
     tablebase: Option<&SharedTablebase>,
+    eval: Eval,
 ) -> Box<dyn Player> {
     let color = match color_arg {
         "white" => White,
@@ -216,7 +228,7 @@ fn select_player(
         Some(s) => s,
         None => usage(opts),
     };
-    match get_player(&name, color, false, tablebase) {
+    match get_player(&name, color, false, tablebase, eval) {
         Some(p) => p,
         None => usage(opts),
     }
@@ -229,8 +241,9 @@ fn run_game(
     args: &Matches,
     tablebase: Option<&SharedTablebase>,
 ) -> anyhow::Result<()> {
-    let mut white = select_player(opts, args, "white", tablebase);
-    let mut black = select_player(opts, args, "black", tablebase);
+    let eval = load_eval(args)?;
+    let mut white = select_player(opts, args, "white", tablebase, eval);
+    let mut black = select_player(opts, args, "black", tablebase, eval);
     let result = play_game(posn, &mut white, &mut black)?;
     match result {
         Some(color) => displayln!("{} wins", color),
@@ -253,22 +266,23 @@ fn run_analyze(
     opts: &Options,
     player_str: &str,
     tablebase: Option<&SharedTablebase>,
+    eval: Eval,
 ) {
-    let mut player = match get_player(player_str, posn.on_move.opponent(), true, tablebase) {
+    let mut player = match get_player(player_str, posn.on_move.opponent(), true, tablebase, eval) {
         Some(p) => p,
         None => usage(opts),
     };
     let mut results = Vec::new();
     let moves = posn.movegen();
     for ref m in moves {
-        let (posn_value, undo) = posn.make_move(m);
-        let value = match posn_value {
-            Playing(_) => match player.select_move(posn) {
+        let (result, undo) = posn.make_move(m);
+        let value = match result {
+            None => match player.select_move(posn) {
                 NextMove(_, Some(v)) => v,
                 GameOver(v) => v,
                 _ => panic!("player did not evaluate move"),
             },
-            final_value => final_value.negate(),
+            Some(end) => end.value().negate(),
         };
         posn.unmake_move(m, &undo);
         results.push((value, *m));
@@ -309,6 +323,13 @@ fn run() -> anyhow::Result<()> {
         "analyze",
         "generate moves and analysis for position and exit",
         "PLAYER",
+    );
+    opts.optopt(
+        "",
+        "eval",
+        "evaluation weights for searching players \
+         (default: the original weights)",
+        "FILE",
     );
     opts.optopt("", "posn", "read initial position", "FILE");
     opts.optflag("", "quiet", "do not display game progress");
@@ -405,7 +426,8 @@ fn run() -> anyhow::Result<()> {
     // Analyze a position.
     if let Some(player_str) = matches.opt_str("analyze") {
         unsafe { DISPLAY_GAME = false };
-        run_analyze(&mut posn, &opts, &player_str, tablebase.as_ref());
+        let eval = load_eval(&matches)?;
+        run_analyze(&mut posn, &opts, &player_str, tablebase.as_ref(), eval);
         return Ok(());
     }
 

@@ -147,17 +147,44 @@ enum Capture {
     Only,
 }
 
+/// How a move ended the game.
+///
+/// A game can also end with the side on move having no
+/// legal move, which loses. That is a property of the
+/// position rather than of the move that led to it, and
+/// finding it takes a full move generation, so `make_move()`
+/// does not report it: whoever goes on to generate moves for
+/// the position finds none.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum GameEnd {
+    /// The move captured the king: the side that moved wins.
+    KingCapture,
+    /// The move was Black's at the move limit: the game is
+    /// drawn.
+    MoveLimit,
+}
+pub use GameEnd::*;
+
+impl GameEnd {
+    /// The value of the game for the side that made the
+    /// ending move.
+    pub fn value(self) -> PosnValue {
+        match self {
+            KingCapture => Win(0),
+            MoveLimit => Draw,
+        }
+    }
+}
+
 /// Move undo information for `unmake_move()`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Undo {
     /// Prior source square.
-    source: Square,
+    pub source: Square,
     /// Prior destination square.
-    dest: Square,
-    /// Prior position value. Overloaded in `Board::make_move()`
-    /// to communicate move result.
-    value: PosnValue,
-    /// Prior hash.
+    pub dest: Square,
+    /// Prior hash. Overloaded in `Board::make_move()` to
+    /// communicate the new hash.
     hash: u64,
 }
 
@@ -405,11 +432,16 @@ impl Board {
         moves
     }
 
-    /// Make the given move on the given board. Return the
-    /// resulting state: a `PosnValue` of `Playing`(d)
-    /// indicates a delta of d should be applied to the
-    /// current value of the position.
-    pub fn make_move(&mut self, on_move: Color, move_num: usize, m: &Move, hash: u64) -> Undo {
+    /// Make the given move on the given board. Return how
+    /// the move ended the game, if it did, and the undo
+    /// information.
+    pub fn make_move(
+        &mut self,
+        on_move: Color,
+        move_num: usize,
+        m: &Move,
+        hash: u64,
+    ) -> (Option<GameEnd>, Undo) {
         let ((rs, cs), (re, ce)) = m.coords();
         // Save information for update and result.
         let old_source = self.squares[rs][cs];
@@ -428,19 +460,19 @@ impl Board {
                 color: source_color,
             });
         };
-        // Handle win by king capture, draw by number of
-        // moves, and update of the position value.
+        // Handle win by king capture and draw by number of
+        // moves.
         let result = if let Full(Piece {
             rank: King,
             color: dest_color,
         }) = old_dest
         {
             assert!(dest_color == on_move.opponent());
-            Win(0)
+            Some(KingCapture)
         } else if on_move == Black && move_num >= GAME_LENGTH {
-            Draw
+            Some(MoveLimit)
         } else {
-            Playing(PosnValue::adjustment(dest, old_source, old_dest))
+            None
         };
         // Update the board and return the necessary
         // information.
@@ -451,12 +483,12 @@ impl Board {
         };
         self.squares[rs][cs] = Empty;
         self.squares[re][ce] = dest;
-        Undo {
+        let undo = Undo {
             source: old_source,
             dest: old_dest,
-            value: result,
             hash: new_hash,
-        }
+        };
+        (result, undo)
     }
 
     pub fn unmake_move(&mut self, m: &Move, putback: &Undo) {
@@ -558,15 +590,16 @@ impl Posn {
         self.board.movegen(self.on_move)
     }
 
-    /// Apply the given move to the position.
-    pub fn make_move(&mut self, m: &Move) -> (PosnValue, Undo) {
-        let putback = self
+    /// Apply the given move to the position. Return how the
+    /// move ended the game, if it did, and the undo
+    /// information.
+    pub fn make_move(&mut self, m: &Move) -> (Option<GameEnd>, Undo) {
+        let (result, putback) = self
             .board
             .make_move(self.on_move, self.move_num, m, self.hash);
         let undo = Undo {
             source: putback.source,
             dest: putback.dest,
-            value: self.posn_value,
             hash: self.hash,
         };
         self.hash = if unsafe { USE_HASH } {
@@ -574,19 +607,6 @@ impl Posn {
         } else {
             0
         };
-        // Adjust the position value as needed.
-        let adj_v = match putback.value {
-            Playing(v) => {
-                if let Playing(ov) = self.posn_value {
-                    Playing(ov + v)
-                } else {
-                    panic!("move played after final position")
-                }
-            }
-            r => r,
-        };
-        // We're changing sides, so negate.
-        self.posn_value = adj_v.negate();
         if putback.dest != Empty {
             self.npieces -= 1;
         }
@@ -601,16 +621,12 @@ impl Posn {
             }
         };
         if unsafe { CHECK_INCREMENTAL_EVAL } {
-            let val = self.value();
-            if self.posn_value != val {
-                panic!("value {} eval {}\n{}", self.posn_value, val, self);
-            };
             let npieces = Posn::new(self.on_move, self.move_num, &self.board).npieces;
             if self.npieces != npieces {
                 panic!("pieces {} counted {}\n{}", self.npieces, npieces, self);
             };
         };
-        (putback.value, undo)
+        (result, undo)
     }
 
     /// Undo the given move using its coordinates and
@@ -618,8 +634,6 @@ impl Posn {
     pub fn unmake_move(&mut self, m: &Move, putback: &Undo) {
         // Undo the board.
         self.board.unmake_move(m, putback);
-        // Repair the position value.
-        self.posn_value = putback.value;
         self.hash = putback.hash;
         if putback.dest != Empty {
             self.npieces += 1;
@@ -636,5 +650,51 @@ impl Posn {
                 self.on_move = White;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A position in which White, on move, has no legal
+    /// move: the king is boxed in by its own pieces, each
+    /// pawn is blocked by a piece it cannot capture, and the
+    /// bishop's one-square orthogonal step does not capture.
+    const NO_MOVES: &str = "1 W\n\
+                                .....\n\
+                                .....\n\
+                                .p...\n\
+                                pPp..\n\
+                                PRP..\n\
+                                KBk..\n";
+
+    #[test]
+    fn no_legal_moves() {
+        let posn: Posn = NO_MOVES.parse().unwrap();
+        assert!(posn.movegen().is_empty());
+    }
+
+    #[test]
+    fn game_endings() {
+        // A king capture.
+        let mut posn: Posn = "1 W\n\
+                              ....k\n\
+                              .....\n\
+                              .....\n\
+                              .....\n\
+                              ....Q\n\
+                              K....\n"
+            .parse()
+            .unwrap();
+        let m: Move = "e2-e6".parse().unwrap();
+        assert_eq!(posn.make_move(&m).0, Some(KingCapture));
+        // Black's move at the move limit, and the move before.
+        let mut posn = Posn::initial();
+        posn.move_num = GAME_LENGTH;
+        let m: Move = "a2-a3".parse().unwrap();
+        assert_eq!(posn.make_move(&m).0, None);
+        let m: Move = "a5-a4".parse().unwrap();
+        assert_eq!(posn.make_move(&m).0, Some(MoveLimit));
     }
 }

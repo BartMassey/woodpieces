@@ -56,6 +56,8 @@ pub struct NegamaxPlayer {
     pub ttable: Option<Box<TTable>>,
     /// Endgame tables if desired.
     pub tablebase: Option<SharedTablebase>,
+    /// Evaluation weights.
+    pub eval: Eval,
 }
 
 /// The value of a position whose best move has value `v`:
@@ -111,7 +113,14 @@ impl NegamaxPlayer {
             search_timer: None,
             ttable,
             tablebase: None,
+            eval: Eval::default(),
         }
+    }
+
+    /// Evaluate positions with the given weights.
+    pub fn with_eval(mut self, eval: Eval) -> Self {
+        self.eval = eval;
+        self
     }
 
     /// Consult the given endgame tables during search.
@@ -139,21 +148,20 @@ impl NegamaxPlayer {
         self.tablebase.as_ref()?;
         let mut best: Option<(Move, PosnValue)> = None;
         for m in posn.movegen() {
-            let (posn_value, undo) = posn.make_move(&m);
-            let value = match posn_value {
+            let (result, undo) = posn.make_move(&m);
+            let value = match result {
                 // The game goes on. The move leads to the
                 // opponent's value for the new position, one
                 // ply further on.
-                Playing(_) => self.table_value(posn).map(|v| match v {
+                None => self.table_value(posn).map(|v| match v {
                     Win(n) => Loss(n + 1),
                     Loss(n) => Win(n + 1),
                     v => v,
                 }),
                 // The move captures the king: a win on this
                 // ply.
-                Win(0) => Some(Win(1)),
-                // The move ends the game some other way.
-                v => Some(v),
+                Some(KingCapture) => Some(Win(1)),
+                Some(MoveLimit) => Some(Draw),
             };
             posn.unmake_move(&m, &undo);
             let value = value?;
@@ -170,8 +178,28 @@ impl NegamaxPlayer {
         &mut self,
         posn: &mut Posn,
         depth: usize,
-        (alpha, beta): (PosnValue, PosnValue),
+        window: (PosnValue, PosnValue),
     ) -> NegamaxResult {
+        let score = self.eval.material(&posn.board, posn.on_move);
+        self.search(posn, depth, window, score)
+    }
+
+    /// The search behind `negamax()`. `score` is the
+    /// material value of `posn` for the side on move, kept up
+    /// to date move by move.
+    fn search(
+        &mut self,
+        posn: &mut Posn,
+        depth: usize,
+        (alpha, beta): (PosnValue, PosnValue),
+        score: f32,
+    ) -> NegamaxResult {
+        if unsafe { CHECK_INCREMENTAL_EVAL } {
+            let full = self.eval.material(&posn.board, posn.on_move);
+            if (score - full).abs() > 1e-3 {
+                panic!("incremental value {} full value {}\n{}", score, full, posn);
+            }
+        }
         self.nodes_searched += 1;
         // Check for timeout.
         #[allow(clippy::collapsible_if)]
@@ -207,7 +235,7 @@ impl NegamaxPlayer {
         // Depth prune.
         if depth == 0 {
             assert!(!top_level);
-            return NegamaxValue(posn.posn_value);
+            return NegamaxValue(Playing(score));
         };
         // Check ab if required.
         if self.ab && self.check_ab {
@@ -220,6 +248,7 @@ impl NegamaxPlayer {
                 search_timer: None,
                 ttable: None,
                 tablebase: None,
+                eval: self.eval,
             };
             player.check_ab = false;
             player.search_timer = None;
@@ -296,14 +325,15 @@ impl NegamaxPlayer {
         let mut best_value = Loss(0);
         let mut best_move = None;
         for ref m in moves {
-            let (posn_value, undo) = posn.make_move(m);
-            let v = match posn_value {
-                Playing(_) => {
+            let (result, undo) = posn.make_move(m);
+            let v = match result {
+                None => {
+                    let child_score = -(score + self.eval.move_delta(&posn.board, m, &undo));
                     // Only a move better than both alpha and
                     // the best move so far matters.
                     let floor = max(move_alpha, best_value);
                     let window = (move_beta.negate(), floor.negate());
-                    let v_opp = self.negamax(posn, depth - 1, window);
+                    let v_opp = self.search(posn, depth - 1, window, child_score);
                     match v_opp {
                         NegamaxValue(v) => v.negate(),
                         NegamaxTimeout => {
@@ -313,7 +343,7 @@ impl NegamaxPlayer {
                         _ => panic!("negamax returned unexpected result"),
                     }
                 }
-                final_value => final_value,
+                Some(end) => end.value(),
             };
             posn.unmake_move(m, &undo);
             if best_value == Loss(0) || v > best_value {
@@ -371,6 +401,17 @@ impl Player for NegamaxPlayer {
 mod tests {
     use super::*;
 
+    /// A side with no legal move loses, whatever the search.
+    #[test]
+    fn no_legal_moves_loses() {
+        let no_moves = "1 W\n.....\n.....\n.p...\npPp..\nPRP..\nKBk..\n";
+        let mut posn: Posn = no_moves.parse().unwrap();
+        let mut player = NegamaxPlayer::new(3, true, White, None);
+        assert!(matches!(player.select_move(&mut posn), GameOver(Loss(0))));
+        let mut player = IDPlayer::new(Some(0.1), true, White, None);
+        assert!(matches!(player.select_move(&mut posn), GameOver(Loss(0))));
+    }
+
     #[test]
     fn move_40_rule() {
         let mut posn = Posn::initial();
@@ -422,7 +463,7 @@ mod tests {
             assert!(value == expected, "{} != {}\n{}", value, expected, posn);
             plies += 1;
             let (result, _) = posn.make_move(&m);
-            if let Win(0) = result {
+            if let Some(KingCapture) = result {
                 break;
             }
             expected = match expected {

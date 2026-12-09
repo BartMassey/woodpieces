@@ -63,6 +63,9 @@ struct Config {
     player: String,
     /// The endgame table directory the engines use, if any.
     tablebase: Option<String>,
+    /// The weights files for White's and Black's engines,
+    /// if not the original weights.
+    evals: [Option<String>; 2],
     /// Clock time shown to each side at the start.
     clock: Duration,
     /// Longest wait for an engine to connect or move.
@@ -273,10 +276,16 @@ fn play(config: &Config, game_id: usize) -> anyhow::Result<Record> {
     let port = listener.local_addr()?.port();
     let offer = format!("offer:selfplay:white:127.0.0.1:{}", port);
     let accept = format!("accept:{}:selfplay:black:127.0.0.1:{}", game_id, port);
+    let mut white_args = vec!["--white", &config.player, "--black", &offer];
+    let mut black_args = vec!["--white", &accept, "--black", &config.player];
+    if let Some(path) = &config.evals[0] {
+        white_args.extend(["--eval", path]);
+    }
+    if let Some(path) = &config.evals[1] {
+        black_args.extend(["--eval", path]);
+    }
     let mut engines = Engines(Vec::new());
-    let white_args = ["--white", &config.player, "--black", &offer];
     engines.0.push(spawn(config, game_id, White, &white_args)?);
-    let black_args = ["--white", &accept, "--black", &config.player];
     engines.0.push(spawn(config, game_id, Black, &black_args)?);
 
     let mut clients = connect(&listener, &mut engines, config, game_id)?;
@@ -290,6 +299,7 @@ fn play(config: &Config, game_id: usize) -> anyhow::Result<Record> {
     let winner = loop {
         let side = posn.on_move;
         let (me, them) = (side as usize, side.opponent() as usize);
+        // A side with no legal move loses.
         let legal = posn.movegen();
         if legal.is_empty() {
             break Some(side.opponent());
@@ -313,10 +323,9 @@ fn play(config: &Config, game_id: usize) -> anyhow::Result<Record> {
         clients[them].send(&format!("! {}", m))?;
         moves.push(m);
         match posn.make_move(&m).0 {
-            Playing(_) => (),
-            Win(_) => break Some(side),
-            Draw => break None,
-            v => bail!("move {} gave {}", m, v),
+            None => (),
+            Some(KingCapture) => break Some(side),
+            Some(MoveLimit) => break None,
         }
     };
 
@@ -366,6 +375,8 @@ fn run() -> anyhow::Result<()> {
     opts.optopt("", "jobs", "games at once (default: one per CPU)", "N");
     opts.optopt("", "player", "engine player (default id:1.5)", "PLAYER");
     opts.optopt("", "tablebase", "engines consult tables in DIR", "DIR");
+    opts.optopt("", "white-eval", "weights file for White's engine", "FILE");
+    opts.optopt("", "black-eval", "weights file for Black's engine", "FILE");
     opts.optopt("", "clock", "clock shown to each side (default 60)", "SECS");
     opts.optopt("", "engine", "woodpieces executable", "PATH");
     opts.optopt("", "log-dir", "save engine standard error in DIR", "DIR");
@@ -401,6 +412,7 @@ fn run() -> anyhow::Result<()> {
         engine,
         player: matches.opt_str("player").unwrap_or("id:1.5".to_string()),
         tablebase: matches.opt_str("tablebase"),
+        evals: [matches.opt_str("white-eval"), matches.opt_str("black-eval")],
         clock: Duration::from_secs(number("clock", 60) as u64),
         timeout: Duration::from_secs(120),
         log_dir,

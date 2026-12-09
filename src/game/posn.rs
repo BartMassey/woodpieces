@@ -12,7 +12,6 @@ use std::io::Read;
 use std::str::{FromStr, from_utf8};
 
 use crate::board::*;
-use crate::eval::*;
 
 /// Number of moves in a complete game.
 pub const GAME_LENGTH: usize = 40;
@@ -28,8 +27,6 @@ pub struct Posn {
     pub move_num: usize,
     /// Side on move.
     pub on_move: Color,
-    /// Value of position for side on move.
-    pub posn_value: PosnValue,
     /// Zobrist hash of position.
     pub hash: u64,
     /// Number of pieces on the board, kings included.
@@ -77,7 +74,6 @@ impl Posn {
             move_num,
             on_move,
             board: (*board).clone(),
-            posn_value: Draw,
             hash: 0,
             npieces: board
                 .squares
@@ -86,7 +82,6 @@ impl Posn {
                 .filter(|&&s| s != Empty)
                 .count(),
         };
-        posn.posn_value = posn.value();
         posn.hash = if unsafe { USE_HASH } {
             posn.zobrist_hash()
         } else {

@@ -47,6 +47,12 @@ impl IDPlayer {
         }
     }
 
+    /// Evaluate positions with the given weights.
+    pub fn with_eval(mut self, eval: Eval) -> Self {
+        self.negamax_player = self.negamax_player.with_eval(eval);
+        self
+    }
+
     /// Consult the given endgame tables during search.
     pub fn with_tablebase(mut self, tablebase: Option<SharedTablebase>) -> Self {
         self.negamax_player = self.negamax_player.with_tablebase(tablebase);
