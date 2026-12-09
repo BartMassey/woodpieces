@@ -58,6 +58,34 @@ pub struct NegamaxPlayer {
     pub tablebase: Option<SharedTablebase>,
 }
 
+/// The value of a position whose best move has value `v`:
+/// a win or loss one ply further away.
+fn one_ply_longer(v: PosnValue) -> PosnValue {
+    match v {
+        Win(n) => Win(n + 1),
+        Loss(n) => Loss(n + 1),
+        v => v,
+    }
+}
+
+/// The search window bound `bound` on a position's value,
+/// as a bound on the values of its moves, which are one ply
+/// shorter (see `one_ply_longer()`): a win or loss one ply
+/// nearer. A move value `v` is at least `one_ply_shorter(b)`
+/// exactly when `one_ply_longer(v)` is at least `b`, so the
+/// search can compare move values with the window directly.
+///
+/// The one exception is an upper bound of `Win(0)`, which
+/// no position value can reach: as a move value, it is
+/// reached by capturing the king, which nothing can beat.
+fn one_ply_shorter(bound: PosnValue) -> PosnValue {
+    match bound {
+        Win(n) if n > 0 => Win(n - 1),
+        Loss(n) if n > 0 => Loss(n - 1),
+        v => v,
+    }
+}
+
 /// Negamax returns a move at top-level and a position value
 /// everywhere else.
 #[derive(Clone, Copy)]
@@ -172,7 +200,7 @@ impl NegamaxPlayer {
         // not useful, because there is no move there.
         if !top_level
             && let Some(ref ttable) = self.ttable
-            && let Some(value) = ttable.lookup(posn, beta, depth, false)
+            && let Some(value) = ttable.lookup(posn, (alpha, beta), depth)
         {
             return NegamaxValue(value);
         };
@@ -212,7 +240,12 @@ impl NegamaxPlayer {
                                               check_ab nmv"
                 ),
             };
-            if abv != nmv && (abv < beta || abv > nmv) && (abv >= alpha || abv < nmv) {
+            // Alpha-beta must give the exact value, or a
+            // lower bound at or above beta, or an upper
+            // bound at or below alpha.
+            let fails_high = abv >= beta && abv <= nmv;
+            let fails_low = abv <= alpha && abv >= nmv;
+            if abv != nmv && !fails_high && !fails_low {
                 panic!(
                     "check_ab: d {}  abv {}  nmv {}  \
                        alpha {}  beta {}\n{}",
@@ -225,7 +258,7 @@ impl NegamaxPlayer {
         let nmoves = moves.len();
         if nmoves == 0 {
             if let Some(ref mut ttable) = self.ttable {
-                ttable.insert(posn, Loss(0), alpha, beta, depth)
+                ttable.insert(posn, Loss(0), Exact, depth)
             };
             if top_level {
                 return NegamaxMove(None, Loss(0));
@@ -247,9 +280,7 @@ impl NegamaxPlayer {
             let mut move_values = Vec::with_capacity(moves.len());
             for ref m in moves {
                 let (_, undo) = posn.make_move(m);
-                let ttval = ttable
-                    .lookup(posn, beta, depth, true)
-                    .map(|v| v.negate());
+                let ttval = ttable.guess(posn).map(|v| v.negate());
                 posn.unmake_move(m, &undo);
                 move_values.push((ttval, *m))
             }
@@ -258,16 +289,21 @@ impl NegamaxPlayer {
             // Keep just the moves.
             moves = move_values.iter().map(|mv| mv.1).collect();
         };
-        // The actual search.
+        // The actual search. Move values are compared with
+        // the window as move values: see
+        // `one_ply_shorter()`.
+        let (move_alpha, move_beta) = (one_ply_shorter(alpha), one_ply_shorter(beta));
         let mut best_value = Loss(0);
         let mut best_move = None;
         for ref m in moves {
             let (posn_value, undo) = posn.make_move(m);
             let v = match posn_value {
                 Playing(_) => {
-                    let alpha_m = best_value.negate();
-                    let beta_m = beta.negate();
-                    let v_opp = self.negamax(posn, depth - 1, (beta_m, alpha_m));
+                    // Only a move better than both alpha and
+                    // the best move so far matters.
+                    let floor = max(move_alpha, best_value);
+                    let window = (move_beta.negate(), floor.negate());
+                    let v_opp = self.negamax(posn, depth - 1, window);
                     match v_opp {
                         NegamaxValue(v) => v.negate(),
                         NegamaxTimeout => {
@@ -285,44 +321,25 @@ impl NegamaxPlayer {
                 if top_level {
                     best_move = Some(*m);
                 };
-                // `beta` is in terms of the value this node
-                // returns, which is one ply longer than
-                // `best_value` here: see "Adjust length"
-                // below. Comparing the unadjusted value is
-                // still correct, because of parity. Inside
-                // this loop a win is an even number of plies
-                // and a loss an odd number. `beta` is an odd
-                // win, an even loss, `Win(0)` or not a win or
-                // loss at all. So:
-                //
-                // * For an odd `Win(b)`, `Win(j) >= Win(b)`
-                //   exactly when `Win(j + 1) >= Win(b)`.
-                // * `Win(0)` here is an immediate king capture,
-                //   which nothing can beat, so cutting off on
-                //   it is always right.
-                // * For losses the test can only miss a cutoff
-                //   that the adjusted value would take, which
-                //   costs time but never correctness.
-                // * Adjustment never changes a win or loss into
-                //   anything else.
-                //
-                // This was confirmed by comparing alpha-beta
-                // with full-width search on every position of
-                // several endgame tablebases.
-                if self.ab && best_value >= beta {
+                if self.ab && best_value >= move_beta {
                     break;
                 };
             };
         }
-        // Adjust length of win or loss.
-        let best_value = match best_value {
-            Win(n) => Win(n + 1),
-            Loss(n) => Loss(n + 1),
-            v => v,
-        };
-        // Save result in ttable.
+        let best_value = one_ply_longer(best_value);
+        // Save result in ttable. Every move that was not
+        // searched to an exact value was cut off below the
+        // best value found, or below alpha, so a value
+        // outside the window is a bound.
         if let Some(ref mut ttable) = self.ttable {
-            ttable.insert(posn, best_value, alpha, beta, depth)
+            let bound = if best_value <= alpha {
+                Upper
+            } else if best_value >= beta {
+                Lower
+            } else {
+                Exact
+            };
+            ttable.insert(posn, best_value, bound, depth)
         };
         // Report.
         if top_level {
