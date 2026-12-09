@@ -30,9 +30,23 @@
 //! D 41.2 40.7 b2-b3 d5-d4 ...
 //! ```
 //!
+//! Games played with weights files given, by option or by
+//! schedule, record them after the times, and games from a
+//! schedule record their line number in it, counting from 0:
+//!
+//! ```text
+//! W 38.0 39.2 game=17 white=evals/a.toml black=evals/b.toml b2-b3 ...
+//! ```
+//!
 //! Games are appended to the trace file as they finish, so a
 //! rerun with the same file plays only the games still
 //! missing.
+//!
+//! # Schedules
+//!
+//! With `--schedule FILE`, each line of the file is one game:
+//! White's weights file, then Black's, with `-` for the
+//! original weights.
 
 #[allow(unused_macros)]
 #[macro_use]
@@ -47,7 +61,7 @@ use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio, exit};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -63,9 +77,6 @@ struct Config {
     player: String,
     /// The endgame table directory the engines use, if any.
     tablebase: Option<String>,
-    /// The weights files for White's and Black's engines,
-    /// if not the original weights.
-    evals: [Option<String>; 2],
     /// Clock time shown to each side at the start.
     clock: Duration,
     /// Longest wait for an engine to connect or move.
@@ -82,6 +93,11 @@ struct Record {
     used: [Duration; 2],
     /// The moves played.
     moves: Vec<Move>,
+    /// The game's line in the schedule, if any.
+    scheduled: Option<usize>,
+    /// The weights files of White's and Black's engines, if
+    /// not the original weights.
+    evals: [Option<String>; 2],
 }
 
 impl fmt::Display for Record {
@@ -97,6 +113,14 @@ impl fmt::Display for Record {
             self.used[0].as_secs_f64(),
             self.used[1].as_secs_f64(),
         )?;
+        if let Some(n) = self.scheduled {
+            write!(f, " game={}", n)?;
+        }
+        for (side, eval) in ["white", "black"].iter().zip(&self.evals) {
+            if let Some(path) = eval {
+                write!(f, " {}={}", side, path)?;
+            }
+        }
         for m in &self.moves {
             write!(f, " {}", m)?;
         }
@@ -270,18 +294,64 @@ fn connect(
     Ok([white, black])
 }
 
+/// One game to play: the weights files for White's and
+/// Black's engines, if not the original weights, and the
+/// game's line in the schedule, if any.
+#[derive(Clone)]
+struct Pairing {
+    evals: [Option<String>; 2],
+    scheduled: Option<usize>,
+}
+
+/// Read a schedule: each line names White's weights file,
+/// then Black's, with `-` for the original weights.
+fn read_schedule(path: &Path) -> anyhow::Result<Vec<Pairing>> {
+    let text = fs::read_to_string(path)
+        .with_context(|| format!("could not read schedule {}", path.display()))?;
+    let mut pairings = Vec::new();
+    for (i, line) in text.lines().filter(|l| !l.trim().is_empty()).enumerate() {
+        let [white, black] = line.split_whitespace().collect::<Vec<_>>()[..] else {
+            bail!("{}: bad schedule line {:?}", path.display(), line);
+        };
+        let eval = |name: &str| -> anyhow::Result<Option<String>> {
+            if name == "-" {
+                return Ok(None);
+            }
+            Eval::load(name).map_err(|e| anyhow::anyhow!("{}: {}", name, e))?;
+            Ok(Some(name.to_string()))
+        };
+        pairings.push(Pairing {
+            evals: [eval(white)?, eval(black)?],
+            scheduled: Some(i),
+        });
+    }
+    Ok(pairings)
+}
+
+/// The schedule lines of the games already in a trace.
+fn scheduled_games(trace: &str) -> Vec<usize> {
+    trace
+        .lines()
+        .filter_map(|line| {
+            line.split_whitespace()
+                .find_map(|w| w.strip_prefix("game="))
+                .and_then(|n| n.parse().ok())
+        })
+        .collect()
+}
+
 /// Play game `game_id` and return its record.
-fn play(config: &Config, game_id: usize) -> anyhow::Result<Record> {
+fn play(config: &Config, game_id: usize, pairing: &Pairing) -> anyhow::Result<Record> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
     let offer = format!("offer:selfplay:white:127.0.0.1:{}", port);
     let accept = format!("accept:{}:selfplay:black:127.0.0.1:{}", game_id, port);
     let mut white_args = vec!["--white", &config.player, "--black", &offer];
     let mut black_args = vec!["--white", &accept, "--black", &config.player];
-    if let Some(path) = &config.evals[0] {
+    if let Some(path) = &pairing.evals[0] {
         white_args.extend(["--eval", path]);
     }
-    if let Some(path) = &config.evals[1] {
+    if let Some(path) = &pairing.evals[1] {
         black_args.extend(["--eval", path]);
     }
     let mut engines = Engines(Vec::new());
@@ -346,6 +416,8 @@ fn play(config: &Config, game_id: usize) -> anyhow::Result<Record> {
         winner,
         used,
         moves,
+        scheduled: pairing.scheduled,
+        evals: pairing.evals.clone(),
     })
 }
 
@@ -377,6 +449,13 @@ fn run() -> anyhow::Result<()> {
     opts.optopt("", "tablebase", "engines consult tables in DIR", "DIR");
     opts.optopt("", "white-eval", "weights file for White's engine", "FILE");
     opts.optopt("", "black-eval", "weights file for Black's engine", "FILE");
+    opts.optopt(
+        "",
+        "schedule",
+        "play the games listed in FILE instead: one per line, \
+         White's weights file then Black's, - for the original",
+        "FILE",
+    );
     opts.optopt("", "clock", "clock shown to each side (default 60)", "SECS");
     opts.optopt("", "engine", "woodpieces executable", "PATH");
     opts.optopt("", "log-dir", "save engine standard error in DIR", "DIR");
@@ -412,16 +491,34 @@ fn run() -> anyhow::Result<()> {
         engine,
         player: matches.opt_str("player").unwrap_or("id:1.5".to_string()),
         tablebase: matches.opt_str("tablebase"),
-        evals: [matches.opt_str("white-eval"), matches.opt_str("black-eval")],
         clock: Duration::from_secs(number("clock", 60) as u64),
         timeout: Duration::from_secs(120),
         log_dir,
     };
 
-    let done = match fs::read_to_string(&trace_path) {
-        Ok(text) => text.lines().count(),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => 0,
+    let existing = match fs::read_to_string(&trace_path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e).context("could not read trace file"),
+    };
+    let done = existing.lines().count();
+    // The games still to play.
+    let (pairings, todo): (Vec<Pairing>, Vec<usize>) = match matches.opt_str("schedule") {
+        Some(path) => {
+            let pairings = read_schedule(Path::new(&path))?;
+            let played = scheduled_games(&existing);
+            let todo = (0..pairings.len())
+                .filter(|i| !played.contains(i))
+                .collect();
+            (pairings, todo)
+        }
+        None => {
+            let pairing = Pairing {
+                evals: [matches.opt_str("white-eval"), matches.opt_str("black-eval")],
+                scheduled: None,
+            };
+            (vec![pairing; ngames], (done..ngames).collect())
+        }
     };
     let trace = Mutex::new(
         OpenOptions::new()
@@ -434,22 +531,18 @@ fn run() -> anyhow::Result<()> {
         "{} games in {}; playing {} more, {} at a time",
         done,
         trace_path.display(),
-        ngames.saturating_sub(done),
+        todo.len(),
         jobs,
     );
 
-    let next = AtomicUsize::new(done);
+    let next = AtomicUsize::new(0);
     let totals = Mutex::new(Totals::default());
     let start = Instant::now();
     thread::scope(|scope| {
         for _ in 0..jobs {
             scope.spawn(|| {
-                loop {
-                    let game_id = next.fetch_add(1, Ordering::Relaxed);
-                    if game_id >= ngames {
-                        break;
-                    }
-                    let record = play(&config, game_id);
+                while let Some(&game_id) = todo.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let record = play(&config, game_id, &pairings[game_id]);
                     let mut t = totals.lock().unwrap();
                     let record = match record {
                         Ok(record) => record,
@@ -472,7 +565,7 @@ fn run() -> anyhow::Result<()> {
                     t.plies += record.moves.len();
                     if t.games % 10 == 0 {
                         let elapsed = start.elapsed().as_secs_f64();
-                        let left = ngames.saturating_sub(done + t.games + t.failures);
+                        let left = todo.len().saturating_sub(t.games + t.failures);
                         eprintln!(
                             "{} games: W {} B {} D {}, {:.1} plies each, \
                              {} failed, {:.0} s, about {:.1} h to go",
