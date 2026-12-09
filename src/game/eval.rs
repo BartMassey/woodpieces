@@ -121,13 +121,13 @@ fn posnvalue_ord_tests() {
             }
         }
     }
-    for i in 0..values.len() {
-        if values[i] < Draw {
-            assert!(values[i] < Playing(0.0));
-        } else if values[i] > Draw {
-            assert!(values[i] > Playing(0.0));
+    for &value in &values {
+        if value < Draw {
+            assert!(value < Playing(0.0));
+        } else if value > Draw {
+            assert!(value > Playing(0.0));
         } else {
-            assert!(values[i] == Playing(0.0));
+            assert!(value == Playing(0.0));
         }
     }
 }

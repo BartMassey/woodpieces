@@ -285,7 +285,7 @@ impl NegamaxPlayer {
                 move_values.push((ttval, *m))
             }
             // Sort move-values in reverse order by value only.
-            move_values.sort_by(|a, b| b.0.cmp(&a.0));
+            move_values.sort_by_key(|a| std::cmp::Reverse(a.0));
             // Keep just the moves.
             moves = move_values.iter().map(|mv| mv.1).collect();
         };
