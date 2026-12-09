@@ -20,14 +20,14 @@
 //! with best play, `Loss(n)` means the opponent does, and
 //! `Loss(0)` means the side on move has no legal move.
 //!
-//! Lengths are exact up to `MAX_EXACT_PLIES`, the length
-//! of a whole game. Every longer result is given the length
-//! `LONG`, one more.
+//! A game lasts at most `MAX_PLIES` plies, so a result
+//! that takes longer can never happen in play: tables
+//! record it as a draw. Every result they record is exact.
 //!
-//! Tables ignore the move-40 draw rule. A table value
-//! `Win(n)` or `Loss(n)` holds in a game only if at least
-//! `n` plies remain; otherwise the position is a draw. In
-//! particular a `LONG` result is always a draw in play.
+//! Tables do not otherwise apply the move-40 draw rule. A
+//! table value `Win(n)` or `Loss(n)` holds in a game only
+//! if at least `n` plies remain; otherwise the position is
+//! a draw.
 //!
 //! Each table is an array of one-byte value codes (see
 //! `encode_value()`), one per position, in the order given
@@ -41,9 +41,11 @@
 //! the solver works.
 
 mod index;
+mod parallel;
 mod probe;
 
 pub use index::TableIndex;
+pub use parallel::{BuildError, BuildError::*};
 pub use probe::{DiskTablebase, in_game, plies_left};
 
 use std::collections::HashMap;
@@ -52,6 +54,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use thiserror::Error;
@@ -293,25 +296,28 @@ pub fn place_all(material: Material) -> Vec<Board> {
 }
 
 /// Version of the table file format. Version 2 stored
-/// values in `TableIndex` order. Version 4 caps lengths at
-/// `LONG` and uses the value codes of `encode_value()`.
-const TABLE_FILE_VERSION: u32 = 4;
+/// values in `TableIndex` order. Version 5 records results
+/// longer than `MAX_PLIES` as draws, and uses the value
+/// codes of `encode_value()`.
+const TABLE_FILE_VERSION: u32 = 5;
 
-/// The longest result, in plies, that tables record
-/// exactly: a whole game of 40 moves.
-pub const MAX_EXACT_PLIES: usize = 80;
+/// The longest result, in plies, that tables record: a
+/// whole game of 40 moves. Any longer result is a draw by
+/// the move-40 rule.
+pub const MAX_PLIES: usize = 2 * GAME_LENGTH;
 
-/// The length tables give every result longer than
-/// `MAX_EXACT_PLIES`. Such a result can never be reached
-/// in a game, so in play it is always a draw by the move-40
-/// rule.
-pub const LONG: usize = MAX_EXACT_PLIES + 1;
-
-/// The length of a result one ply longer than a result of
-/// `n` plies, with every length beyond `MAX_EXACT_PLIES`
-/// counted as `LONG`.
-pub fn one_ply_longer(n: usize) -> usize {
-    (n + 1).min(LONG)
+/// The value of a position for the side on move, given
+/// the value `child` of the position after its move, for
+/// the opponent then on move: the negation of `child`,
+/// one ply longer. A result longer than `MAX_PLIES` is a
+/// draw.
+pub fn parent_value(child: PosnValue) -> PosnValue {
+    match child {
+        Win(n) if n < MAX_PLIES => Loss(n + 1),
+        Loss(n) if n < MAX_PLIES => Win(n + 1),
+        Win(_) | Loss(_) | Draw => Draw,
+        Playing(_) => panic!("child value still playing"),
+    }
 }
 
 /// Table file error.
@@ -349,16 +355,16 @@ const LOSS_BIT: usize = 0x80;
 
 /// Encode a stored value as one byte: 0 for a draw, `n` for
 /// `Win(n)` and `LOSS_BIT + n` for `Loss(n)`. Lengths must
-/// be no more than `LONG`.
+/// be no more than `MAX_PLIES`.
 fn encode_value(value: Option<PosnValue>) -> u8 {
     let code = match value {
         None => 0,
         Some(Win(n)) => {
-            assert!((1..=LONG).contains(&n), "bad win length {}", n);
+            assert!((1..=MAX_PLIES).contains(&n), "bad win length {}", n);
             n
         }
         Some(Loss(n)) => {
-            assert!(n <= LONG, "bad loss length {}", n);
+            assert!(n <= MAX_PLIES, "bad loss length {}", n);
             LOSS_BIT + n
         }
         Some(v) => panic!("table holds non-result {}", v),
@@ -372,8 +378,8 @@ fn decode_value(code: u8) -> Result<Option<PosnValue>, TableFileError> {
     let is_loss = code as usize & LOSS_BIT != 0;
     match (is_loss, n) {
         (false, 0) => Ok(None),
-        (false, 1..=LONG) => Ok(Some(Win(n))),
-        (true, 0..=LONG) => Ok(Some(Loss(n))),
+        (false, 1..=MAX_PLIES) => Ok(Some(Win(n))),
+        (true, 0..=MAX_PLIES) => Ok(Some(Loss(n))),
         _ => Err(ErrTableValue(code)),
     }
 }
@@ -468,7 +474,7 @@ enum Child {
 /// Solver bookkeeping for one position. Every field is a
 /// byte, to keep the solver's memory small: a 5-piece table
 /// has tens of millions of positions. Distances fit in a
-/// byte because they never exceed `LONG`.
+/// byte because they never exceed `MAX_PLIES`.
 #[derive(Clone, Copy, Default)]
 struct Node {
     /// Number of children inside the table whose values
@@ -484,10 +490,10 @@ struct Node {
     can_draw: bool,
 }
 
-/// Convert a distance in plies, at most `LONG`, to a byte
-/// for a `Node`.
+/// Convert a distance in plies, at most `MAX_PLIES`, to a
+/// byte for a `Node`.
 fn distance(n: usize) -> u8 {
-    assert!(n <= LONG, "distance too long for solver");
+    assert!(n <= MAX_PLIES, "distance too long for solver");
     n as u8
 }
 
@@ -512,13 +518,13 @@ impl Node {
     /// Record a child whose value (for the opponent) is
     /// known.
     fn note_child(&mut self, child_value: PosnValue) {
-        match child_value {
-            Loss(n) => {
-                self.note_win(one_ply_longer(n));
+        match parent_value(child_value) {
+            Win(n) => {
+                self.note_win(n);
             }
-            Win(n) => self.note_loss(one_ply_longer(n)),
+            Loss(n) => self.note_loss(n),
             Draw => self.can_draw = true,
-            Playing(_) => panic!("child value still playing"),
+            Playing(_) => unreachable!(),
         }
     }
 
@@ -555,10 +561,12 @@ impl Buckets {
     }
 }
 
-/// A collection of tables, keyed by material.
+/// A collection of tables, keyed by material. Tables are
+/// shared, so that threads building tables in parallel can
+/// all read the tables they depend on.
 #[derive(Default)]
 pub struct Tablebase {
-    tables: HashMap<Material, Table>,
+    tables: HashMap<Material, Arc<Table>>,
     /// Directory where table files are kept, if any.
     dir: Option<PathBuf>,
 }
@@ -590,7 +598,7 @@ impl Tablebase {
 
     /// The table for the given material, if built.
     pub fn table(&self, material: Material) -> Option<&Table> {
-        self.tables.get(&material)
+        self.tables.get(&material).map(|table| &**table)
     }
 
     /// Value of the given position for the side on move,
@@ -627,27 +635,49 @@ impl Tablebase {
         for exit in material.exits() {
             self.build_into(exit, added)?;
         }
-        let path = self.table_path(material);
-        let table = match path {
-            Some(ref path) if path.exists() => Self::load(material, path)?,
-            _ => self.solve(material),
-        };
-        self.tables.insert(material, table);
-        if let Some(ref path) = path
-            && !self.tables[&material].loaded
-        {
-            self.save(material, path)?;
-        }
+        let table = self.obtain(material)?;
+        self.tables.insert(material, Arc::new(table));
         added.push(material);
         Ok(())
     }
 
-    /// Save the table for the given material to a table
-    /// file at `path`. The file is written under a
+    /// Get the table for the given material: load it from
+    /// its table file if this tablebase keeps files and the
+    /// file exists, and otherwise solve it, saving it if
+    /// this tablebase keeps files. Solving needs the tables
+    /// for all its exits.
+    fn obtain(&self, material: Material) -> Result<Table, TableFileError> {
+        match self.table_path(material) {
+            Some(path) if path.exists() => Self::load(material, &path),
+            path => {
+                let table = self.solve(material);
+                if let Some(path) = path {
+                    Self::save(material, &table, &path)?;
+                }
+                Ok(table)
+            }
+        }
+    }
+
+    /// A tablebase sharing this one's tables for the given
+    /// materials, which must be present, and keeping files
+    /// in the same place.
+    fn subset(&self, materials: &[Material]) -> Tablebase {
+        let tables = materials
+            .iter()
+            .map(|&m| (m, Arc::clone(&self.tables[&m])))
+            .collect();
+        Tablebase {
+            tables,
+            dir: self.dir.clone(),
+        }
+    }
+
+    /// Save the given table for the given material to a
+    /// table file at `path`. The file is written under a
     /// temporary name and then renamed, so an interrupted
     /// save never leaves a partial table file behind.
-    fn save(&self, material: Material, path: &Path) -> Result<(), TableFileError> {
-        let table = &self.tables[&material];
+    fn save(material: Material, table: &Table, path: &Path) -> Result<(), TableFileError> {
         let header = table_header(material, table.npositions());
         let temp = path.with_extension("tb.tmp");
         let mut file = fs::File::create(&temp)?;
@@ -746,11 +776,15 @@ impl Tablebase {
         }
 
         // Solve positions in order of increasing distance.
-        // Everything scheduled while handling an exact round
-        // `n` is for a later round. Results one ply longer
-        // than a `LONG` one are also `LONG`, so the last
-        // round keeps growing as it is handled: it runs
-        // until its bucket is empty.
+        // Everything scheduled while handling round `n` is
+        // for a later round. Nothing is scheduled past
+        // `MAX_PLIES`: a predecessor of a position solved in
+        // the last round could only be decided by a result
+        // too long to record. Such a predecessor is left
+        // unsolved, so it is a draw. Its unsolved child
+        // stays unresolved, so it can never be counted as a
+        // loss, but it can still be solved as a shorter win
+        // by another move.
         let mut round = 0;
         while round < buckets.0.len() {
             while let Some(i) = buckets.0[round].pop() {
@@ -767,6 +801,9 @@ impl Tablebase {
                     Loss(round)
                 };
                 codes[i] = encode_value(Some(value));
+                if round == MAX_PLIES {
+                    continue;
+                }
 
                 // Tell the predecessors: the positions from
                 // which the opponent's move led here.
@@ -780,16 +817,15 @@ impl Tablebase {
                         continue;
                     }
                     let pred = &mut nodes[j];
-                    match value {
-                        Loss(n) => {
-                            let win = one_ply_longer(n);
-                            if pred.note_win(win) {
-                                buckets.schedule(win, j);
+                    match parent_value(value) {
+                        Win(n) => {
+                            if pred.note_win(n) {
+                                buckets.schedule(n, j);
                             }
                         }
-                        Win(n) => {
+                        Loss(n) => {
                             pred.unresolved -= 1;
-                            pred.note_loss(one_ply_longer(n));
+                            pred.note_loss(n);
                             if let Some(loss) = pred.completed_loss() {
                                 buckets.schedule(loss, j);
                             }
@@ -816,15 +852,13 @@ impl Tablebase {
     /// `Loss(0)`.
     ///
     /// This check is independent of the order in which the
-    /// solver found the values. It can only pass if every
-    /// exact value (no longer than `MAX_EXACT_PLIES`) is
-    /// correct, and every position with an exact value is
-    /// marked with it: an exact value must rest on a chain
-    /// of strictly shorter ones, down to the end of the
-    /// game. `LONG` values are checked less strictly. A
-    /// cycle of positions that is really a draw could be
-    /// marked consistently as `LONG` wins and losses. Both
-    /// are draws in play, so this does not matter to a game.
+    /// solver found the values, and it can only pass if
+    /// every value is correct. A win or loss must rest on a
+    /// chain of strictly shorter ones, down to the end of
+    /// the game, so by induction on length every recorded
+    /// win or loss is correct, and every position that is
+    /// really a win or loss within `MAX_PLIES` is recorded
+    /// as one. Everything else must then be a draw.
     pub fn verify(&self, material: Material) -> Result<(), String> {
         let table = self
             .table(material)
@@ -839,10 +873,8 @@ impl Tablebase {
                     let mut child = board.clone();
                     let _ = child.make_move(on_move, 1, &m, 0);
                     match self.value(&child, on_move.opponent()) {
-                        Some(Win(n)) => Loss(one_ply_longer(n)),
-                        Some(Loss(n)) => Win(one_ply_longer(n)),
-                        Some(Draw) => Draw,
-                        _ => return Err(format!("missing child of\n{}", board)),
+                        Some(value) => parent_value(value),
+                        None => return Err(format!("missing child of\n{}", board)),
                     }
                 };
                 if expected.is_none_or(|e| value > e) {
@@ -967,13 +999,13 @@ mod tests {
             None,
             Some(Loss(0)),
             Some(Win(1)),
-            Some(Loss(LONG)),
-            Some(Win(LONG)),
+            Some(Loss(MAX_PLIES)),
+            Some(Win(MAX_PLIES)),
         ] {
             assert!(decode_value(encode_value(value)).unwrap() == value);
         }
         // Every valid byte decodes to a different value:
-        // draw, `LONG` wins and `LONG + 1` losses.
+        // draw, `MAX_PLIES` wins and `MAX_PLIES + 1` losses.
         let mut valid = 0;
         for code in 0..=u8::MAX {
             if let Ok(value) = decode_value(code) {
@@ -981,11 +1013,13 @@ mod tests {
                 valid += 1;
             }
         }
-        assert_eq!(valid, 1 + LONG + (LONG + 1));
-        assert!(decode_value(LONG as u8 + 1).is_err());
-        assert_eq!(one_ply_longer(MAX_EXACT_PLIES - 1), MAX_EXACT_PLIES);
-        assert_eq!(one_ply_longer(MAX_EXACT_PLIES), LONG);
-        assert_eq!(one_ply_longer(LONG), LONG);
+        assert_eq!(valid, 1 + MAX_PLIES + (MAX_PLIES + 1));
+        assert!(decode_value(MAX_PLIES as u8 + 1).is_err());
+        assert!(parent_value(Loss(0)) == Win(1));
+        assert!(parent_value(Win(MAX_PLIES - 1)) == Loss(MAX_PLIES));
+        assert!(parent_value(Win(MAX_PLIES)) == Draw);
+        assert!(parent_value(Loss(MAX_PLIES)) == Draw);
+        assert!(parent_value(Draw) == Draw);
     }
 
     /// Tables saved and loaded again must be unchanged, and

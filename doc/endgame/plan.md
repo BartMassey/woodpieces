@@ -58,6 +58,13 @@ and speed until size and speed become the problem.
   plies, and no shorter forced result exists. So one table
   serves every move number.
 
+* **Results longer than a game are draws.** A game lasts at
+  most 80 plies, so a forced result that takes longer can
+  never happen in play, and tables record it as a draw.
+  Every result recorded is exact, verification checks all
+  of them, and one byte holds any value no matter how many
+  pieces a table has.
+
 * **Hash maps first.** Tables started as hash maps keyed
   by board and side on move. They were replaced by a dense
   index (step 6) when 5-piece tables needed it.
@@ -152,11 +159,11 @@ longest losses without ever revising a solved value.
    on with a runtime option.
 
 9. **Coverage.** All 3- and 4-piece tables, then all
-   5-piece tables. With pawns restricted to their 20
-   squares, the 55 4-piece tables hold 57 million
-   positions (one byte each on disk) and the 220 5-piece
-   tables hold 4.6 billion; the largest table, with no
-   pawns, holds 34 million.
+   5-piece tables, built in parallel by `endgame`. With
+   pawns restricted to their 20 squares, the 55 4-piece
+   tables hold 57 million positions (one byte each on
+   disk) and the 220 5-piece tables hold 4.6 billion; the
+   largest table, with no pawns, holds 34 million.
 
 ## The Dense Index
 
@@ -177,6 +184,20 @@ The module documentation gives the details.
 
 ## Status
 
+2026-12-08 (later): results longer than 80 plies are now
+recorded as draws, rather than as a special long length
+that played as a draw anyway. Verification now checks
+every value exactly. `endgame` builds tables in parallel,
+one table per thread, as soon as the tables each depends
+on are done; `--jobs` sets the number of threads. On 24
+CPUs, building and verifying every table with up to 5
+pieces takes 23 minutes and 6.6 GB of memory; up to 4
+pieces takes 17 seconds. The rebuilt tables hold exactly
+the old values, with the long results turned into draws.
+
+The tables are no longer kept in Git. They are available
+on request; `distribution.md` plans how to publish them.
+
 2026-12-08: step 8 is done, as a runtime option rather
 than a Cargo feature. `woodpieces --tablebase DIR` opens
 every table file in `DIR` at startup, checking each, and
@@ -189,9 +210,8 @@ a piece count, so that positions too big for the tables
 are skipped at no cost: a full depth-7 game is 2.5% slower
 with the tables than without.
 
-Lengths are now capped. Results longer than 80 plies, a
-whole game, are all stored as `LONG` (81), which is always
-a draw in play. This keeps one byte per position, and solver bookkeeping at 4
+Lengths are now capped at 80 plies, a whole game. This
+keeps one byte per position, and solver bookkeeping at 4
 bytes per position, for the eventual 6-piece tables: 715
 tables, 270 billion positions, 270 GB.
 
@@ -207,7 +227,8 @@ took 2 minutes to solve and 250 MB of memory. Every table
 passes verification, and the rebuilt 4-piece tables hold
 exactly the same values as the hash-map versions. The
 longest forced result with 5 pieces is a 212-ply loss, in
-`KNNkr` and `KRknn`. Step 8 is next.
+`KNNkr` and `KRknn`; tables now record results that long
+as draws. Step 8 is next.
 
 2026-12-06: steps 1–5 and 7 are done; step 6 is skipped
 for now. The complete set of tables with up to 4 pieces
@@ -223,11 +244,12 @@ Table files hold a text header line, `woodpieces tablebase
 <version> <material> <positions>`, then one byte per
 position in `TableIndex` order: 0 for a draw, `n` for
 `Win(n)`, and `0x80 + n` for `Loss(n)`, with `n` at most
-`LONG` (81). The current format is version 4. Older files
-are no longer read: version 1 used a different order,
-version 2 overflowed at 127 plies, and version 3 relied on
-wins taking an odd number of plies and losses an even
-number.
+80. The current format is version 5. Older files are no
+longer read: version 1 used a different order, version 2
+overflowed at 127 plies, version 3 relied on wins taking
+an odd number of plies and losses an even number, and
+version 4 marked results longer than 80 plies with a
+special length.
 
 The longest forced win with up to 4 pieces is 73 plies,
 in `KNkp` and `KPkn`: nearly a whole 80-ply game.

@@ -8,7 +8,8 @@
 //! Builds the table for each piece list given on the
 //! command line, along with every table it depends on, and
 //! reports what was found. Kings need not be listed: `KQk`,
-//! `KQ` and `Q` all name the same table.
+//! `KQ` and `Q` all name the same table. Tables are built
+//! in parallel, one table per thread.
 //!
 //! See `doc/endgame/plan.md` for the design.
 
@@ -23,7 +24,9 @@ use anyhow::Context;
 use getopts::Options;
 
 use std::env;
+use std::path::PathBuf;
 use std::process::exit;
+use std::thread;
 
 /// Report bad usage and exit.
 fn usage(opts: &Options) -> ! {
@@ -32,17 +35,8 @@ fn usage(opts: &Options) -> ! {
     exit(1);
 }
 
-/// Describe a table value, marking `LONG` results.
-fn describe(value: PosnValue) -> String {
-    match value {
-        Win(LONG) | Loss(LONG) => format!("{} (more than {} plies)", value, MAX_EXACT_PLIES),
-        _ => value.to_string(),
-    }
-}
-
 /// Report the contents of one table.
-fn report(tablebase: &Tablebase, material: Material, show: bool) {
-    let table = tablebase.table(material).expect("table not built");
+fn report(material: Material, table: &Table, show: bool) {
     let how = if table.loaded { "loaded" } else { "solved" };
     println!(
         "{}: {} positions ({} in {:.2}s)",
@@ -59,10 +53,10 @@ fn report(tablebase: &Tablebase, material: Material, show: bool) {
         );
     }
     if let Some(loss) = table.longest_loss() {
-        println!("  longest loss: {}", describe(loss));
+        println!("  longest loss: {}", loss);
     }
     if let Some((board, on_move, value)) = table.deepest_win() {
-        println!("  deepest win: {} for {} on move", describe(value), on_move);
+        println!("  deepest win: {} for {} on move", value, on_move);
         if show {
             print!("{}", board);
         }
@@ -107,6 +101,12 @@ fn run() -> anyhow::Result<()> {
         "N",
     );
     opts.optflag("", "show", "display a deepest-win position for each table");
+    opts.optopt(
+        "",
+        "jobs",
+        "build up to N tables at once (default: one per CPU)",
+        "N",
+    );
     let matches = match opts.parse(&args[1..]) {
         Ok(m) => m,
         Err(f) => {
@@ -138,61 +138,57 @@ fn run() -> anyhow::Result<()> {
     let mut seen = std::collections::HashSet::new();
     requested.retain(|m| seen.insert(*m));
 
-    let dir = matches.opt_str("dir");
+    let dir = matches.opt_str("dir").map(PathBuf::from);
     if let Some(ref dir) = dir {
         std::fs::create_dir_all(dir)
-            .with_context(|| format!("could not create table directory {}", dir))?;
+            .with_context(|| format!("could not create table directory {}", dir.display()))?;
     }
-    let fresh_tablebase = || match dir {
-        Some(ref dir) => Tablebase::with_dir(dir),
-        None => Tablebase::new(),
-    };
 
     let show = matches.opt_present("show");
+    let verify = matches.opt_present("verify");
     let samples = numeric_opt(&matches, "samples")?.unwrap_or(20);
     let searches = [
         (numeric_opt(&matches, "check-search")?, true),
         (numeric_opt(&matches, "check-full")?, false),
     ];
-    let mut tablebase = fresh_tablebase();
-    for &material in &requested {
-        // With table files, start each requested table with
-        // an empty tablebase, so that memory holds only the
-        // tables it needs. Those already on disk load
-        // quickly.
-        if dir.is_some() {
-            tablebase = fresh_tablebase();
-        }
+    let jobs = match numeric_opt(&matches, "jobs")? {
+        Some(0) => usage(&opts),
+        Some(n) => n,
+        None => thread::available_parallelism().map_or(1, |n| n.get()),
+    };
 
-        // Get the table and everything it depends on into
-        // memory, reporting each table solved, and the
-        // requested one.
-        for added in tablebase.build(material)? {
-            if added == material || !tablebase.table(added).unwrap().loaded {
-                report(&tablebase, added, show);
-            }
-        }
-        // Check the requested table.
-        if matches.opt_present("verify") {
-            tablebase
-                .verify(material)
-                .map_err(anyhow::Error::msg)
-                .with_context(|| format!("verification failed for {}", material))?;
-            println!("{}: verified", material);
+    // Check a requested table, on the thread that built
+    // it, returning lines of report.
+    let check = |tablebase: &Tablebase, material: Material| -> Result<Vec<String>, String> {
+        let mut lines = Vec::new();
+        if verify {
+            tablebase.verify(material)?;
+            lines.push(format!("{}: verified", material));
         }
         for (depth, ab) in searches {
             let Some(depth) = depth else { continue };
             let kind = if ab { "alpha-beta" } else { "full-width" };
             let checked = tablebase
                 .check_search(material, depth, ab, samples)
-                .map_err(anyhow::Error::msg)
-                .with_context(|| format!("{} search check failed for {}", kind, material))?;
-            println!(
+                .map_err(|e| format!("{} search: {}", kind, e))?;
+            lines.push(format!(
                 "{}: {} positions agree with depth-{} {} search",
                 material, checked, depth, kind,
-            );
+            ));
         }
-    }
+        Ok(lines)
+    };
+    // Report each table solved, and each one requested,
+    // as it is finished.
+    let done = |material: Material, table: &Table, checked: Option<Vec<String>>| {
+        if checked.is_some() || !table.loaded {
+            report(material, table, show);
+        }
+        for line in checked.into_iter().flatten() {
+            println!("{}", line);
+        }
+    };
+    Tablebase::build_parallel(dir, &requested, jobs, check, done)?;
     Ok(())
 }
 
