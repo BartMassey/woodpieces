@@ -72,10 +72,13 @@ impl Connection {
 
     fn get_line(&mut self, report: bool) -> String {
         let mut line = String::new();
-        let _ = self
+        let nread = self
             .reader
             .read_line(&mut line)
             .expect("could not read line from server");
+        if nread == 0 {
+            report_fail!("server closed the connection");
+        }
         let result = line.trim_end();
         if report {
             report!("<- {}", result);
