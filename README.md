@@ -30,20 +30,20 @@ option `--tablebase tablebases` to have its searching
 players use them: they play won and lost endgames straight
 from the tables, and use exact table values inside search.
 
-The tables for up to five pieces take 4.7 GB, too much for
+The tables for up to five pieces take 2.3 GB, too much for
 the repository. They are available on request: ask Bart.
 Plans for publishing them are in
 `doc/endgame/distribution.md`.
 
 You can also build them yourself. This builds and verifies
 every table with up to five pieces, one table per CPU at a
-time; it takes about 25 minutes on 24 CPUs:
+time; it takes about 12 minutes on 24 CPUs:
 
     cargo run --release --bin endgame -- \
         --dir tablebases --all 5 --verify
 
 Use `--all 4` for a quick start: the tables with up to
-four pieces take under a minute and 56 MB.
+four pieces take seconds and 29 MB.
 
 Will possibly be done:
 

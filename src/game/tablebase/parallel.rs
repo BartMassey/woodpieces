@@ -7,12 +7,14 @@
 
 //! Building many tables at once, on several threads.
 //!
-//! A table can be built once the tables for all its exits
-//! are built, and tables that do not depend on each other
-//! can be built at the same time. The scheduler here keeps
-//! a list of tables that are ready to build, hands them to
-//! worker threads, and adds to the list as results come
-//! back. Solving one table is not itself parallel: with
+//! The tables for a material and its flip are built
+//! together, as a pair (see `Material::pair()`), named here
+//! by the pair's canonical material. A pair can be built
+//! once the pairs of all its exits are built, and pairs
+//! that do not depend on each other can be built at the
+//! same time. The scheduler here keeps a list of pairs that
+//! are ready to build, hands them to worker threads, and
+//! adds to the list as results come back. Solving one table is not itself parallel: with
 //! hundreds of tables to build there is plenty of work to
 //! go around.
 //!
@@ -42,21 +44,34 @@ pub enum BuildError {
 }
 use BuildError::*;
 
-/// What a worker thread sends back: the material it
-/// worked on, and either the table and the result of
-/// checking it, or what went wrong.
-type WorkerResult<R> = (Material, Result<(Arc<Table>, Option<R>), BuildError>);
+/// The tables of one built pair, each with the result of
+/// checking it if it was requested.
+type Built<R> = Vec<(Material, Arc<Table>, Option<R>)>;
 
-/// The tables to build, and how they depend on each other.
+/// What a worker thread sends back: the pair it worked on,
+/// and either the pair's tables or what went wrong.
+type WorkerResult<R> = (Material, Result<Built<R>, BuildError>);
+
+/// The pairs that the given pair depends on: the pairs of
+/// its exits.
+fn exit_pairs(pair: Material) -> Vec<Material> {
+    let mut exits: Vec<Material> = pair.exits().iter().map(|m| m.canonical()).collect();
+    exits.sort();
+    exits.dedup();
+    exits
+}
+
+/// The pairs to build, and how they depend on each other.
+/// Pairs are named by their canonical materials.
 struct Plan {
-    /// For each material, how many of its exits are not
-    /// yet built.
+    /// For each pair, how many of the pairs it depends on
+    /// are not yet built.
     waiting: HashMap<Material, usize>,
-    /// For each material, the materials that have it as an
-    /// exit and are not yet built.
+    /// For each pair, the pairs that depend on it and are
+    /// not yet built.
     users: HashMap<Material, Vec<Material>>,
-    /// Number of positions in each table, to start big
-    /// tables first.
+    /// Number of positions the solver works on for each
+    /// pair, to start big pairs first.
     sizes: HashMap<Material, usize>,
 }
 
@@ -69,25 +84,24 @@ impl Plan {
             users: HashMap::new(),
             sizes: HashMap::new(),
         };
-        let mut todo = requested.to_vec();
-        while let Some(material) = todo.pop() {
-            if plan.waiting.contains_key(&material) {
+        let mut todo: Vec<Material> = requested.iter().map(|m| m.canonical()).collect();
+        while let Some(pair) = todo.pop() {
+            if plan.waiting.contains_key(&pair) {
                 continue;
             }
-            let exits = material.exits();
-            plan.waiting.insert(material, exits.len());
-            plan.users.entry(material).or_default();
-            plan.sizes
-                .insert(material, TableIndex::new(material).npositions());
+            let exits = exit_pairs(pair);
+            plan.waiting.insert(pair, exits.len());
+            plan.users.entry(pair).or_default();
+            plan.sizes.insert(pair, SolverIndex::new(pair).npositions());
             for exit in exits {
-                plan.users.entry(exit).or_default().push(material);
+                plan.users.entry(exit).or_default().push(pair);
                 todo.push(exit);
             }
         }
         plan
     }
 
-    /// The materials whose tables can be built now.
+    /// The pairs that can be built now.
     fn initially_ready(&self) -> Vec<Material> {
         self.waiting
             .iter()
@@ -100,15 +114,17 @@ impl Plan {
 impl Tablebase {
     /// Get the table for each of the `requested` materials,
     /// and every table they depend on, using up to `jobs`
-    /// threads. Tables are loaded from table files in `dir`
+    /// threads. The flip of a requested material is built
+    /// too, as by `build()`, but is not checked unless it is
+    /// requested itself. Tables are loaded from table files in `dir`
     /// when they exist there, and otherwise solved and then
     /// saved there, as by `build()`. Without `dir` they are
     /// only solved.
     ///
     /// Once a requested table is ready, its worker calls
-    /// `check` with a tablebase holding the table and its
-    /// exits, so that the table can be verified in parallel
-    /// too. As each table is finished, `done` is called on
+    /// `check` with a tablebase holding the table, its flip,
+    /// and the tables for its exits, so that the table can
+    /// be verified in parallel too. As each table is finished, `done` is called on
     /// the calling thread with its material, the table, and
     /// the result of `check` if the table was requested.
     ///
@@ -141,37 +157,46 @@ impl Tablebase {
             let (results, receiver) = mpsc::channel::<WorkerResult<R>>();
             let mut running = 0;
             loop {
-                // Start as many tables as allowed, biggest
-                // first: big tables take longest, so they
+                // Start as many pairs as allowed, biggest
+                // first: big pairs take longest, so they
                 // should not be left until the end.
                 ready.sort_by_key(|m| plan.sizes[m]);
                 while running < jobs && error.is_none() {
-                    let Some(material) = ready.pop() else { break };
-                    let mut tablebase = finished.subset(&material.exits());
-                    let wanted = requested.contains(&material);
+                    let Some(pair) = ready.pop() else { break };
+                    let needed: Vec<Material> =
+                        pair.exits().iter().flat_map(|m| m.pair()).collect();
+                    let mut tablebase = finished.subset(&needed);
                     let results = results.clone();
                     scope.spawn(move || {
                         let work = || {
-                            let table = tablebase
-                                .obtain(material)
-                                .map_err(|e| ErrBuildFile(material, e))?;
-                            let table = Arc::new(table);
-                            let checked = if wanted {
-                                tablebase.tables.insert(material, Arc::clone(&table));
-                                let checked = check(&tablebase, material)
-                                    .map_err(|e| ErrBuildCheck(material, e))?;
-                                Some(checked)
-                            } else {
-                                None
-                            };
-                            Ok((table, checked))
+                            let tables =
+                                tablebase.obtain(pair).map_err(|e| ErrBuildFile(pair, e))?;
+                            let mut built = Vec::new();
+                            for (m, table) in tables {
+                                let table = Arc::new(table);
+                                tablebase.tables.insert(m, Arc::clone(&table));
+                                built.push((m, table));
+                            }
+                            built
+                                .into_iter()
+                                .map(|(m, table)| {
+                                    let checked = if requested.contains(&m) {
+                                        let checked = check(&tablebase, m)
+                                            .map_err(|e| ErrBuildCheck(m, e))?;
+                                        Some(checked)
+                                    } else {
+                                        None
+                                    };
+                                    Ok((m, table, checked))
+                                })
+                                .collect()
                         };
                         // Turn a panic into an error, so that
                         // a result always comes back.
                         let result = panic::catch_unwind(AssertUnwindSafe(work))
-                            .unwrap_or_else(|_| Err(ErrBuildPanic(material)));
+                            .unwrap_or_else(|_| Err(ErrBuildPanic(pair)));
                         // The receiver outlives every worker.
-                        results.send((material, result)).unwrap();
+                        results.send((pair, result)).unwrap();
                     });
                     running += 1;
                 }
@@ -179,30 +204,34 @@ impl Tablebase {
                     break;
                 }
 
-                // Wait for a table to finish.
-                let (material, result) = receiver.recv().unwrap();
+                // Wait for a pair to finish.
+                let (pair, result) = receiver.recv().unwrap();
                 running -= 1;
-                let (table, checked) = match result {
-                    Ok(r) => r,
+                let built = match result {
+                    Ok(built) => built,
                     Err(e) => {
                         error.get_or_insert(e);
                         continue;
                     }
                 };
-                done(material, &table, checked);
 
                 // Drop the tables nothing else needs, and
-                // see which tables are now ready.
-                for exit in material.exits() {
+                // see which pairs are now ready.
+                for exit in exit_pairs(pair) {
                     let users = plan.users.get_mut(&exit).unwrap();
-                    users.retain(|&u| u != material);
+                    users.retain(|&u| u != pair);
                     if users.is_empty() {
-                        finished.tables.remove(&exit);
+                        for m in exit.pair() {
+                            finished.tables.remove(&m);
+                        }
                     }
                 }
-                let users = &plan.users[&material];
-                if !users.is_empty() {
-                    finished.tables.insert(material, table);
+                let users = &plan.users[&pair];
+                for (m, table, checked) in built {
+                    done(m, &table, checked);
+                    if !users.is_empty() {
+                        finished.tables.insert(m, table);
+                    }
                 }
                 for user in users {
                     let waiting = plan.waiting.get_mut(user).unwrap();
@@ -232,7 +261,7 @@ mod tests {
     /// table once.
     #[test]
     fn parallel_build_matches_serial() {
-        let requested: Vec<Material> = ["KPk", "KRk", "Kkp"]
+        let requested: Vec<Material> = ["KPk", "KRk", "Kkp", "Kkb"]
             .iter()
             .map(|s| s.parse().unwrap())
             .collect();

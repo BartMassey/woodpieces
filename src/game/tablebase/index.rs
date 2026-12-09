@@ -7,9 +7,10 @@
 
 //! Dense position indexing for tablebases.
 //!
-//! Every position with a given material gets a distinct
-//! index from zero up to the number of positions, with no
-//! gaps. A table can then be a plain array of values, and a
+//! Tables hold only positions with White on move (see the
+//! `tablebase` module), so a position is just a board.
+//! Every board with a given material gets a distinct index
+//! from zero up to the number of boards, with no gaps. A table can then be a plain array of values, and a
 //! table file a plain array of bytes, with no keys stored
 //! anywhere.
 //!
@@ -42,8 +43,6 @@
 //!
 //! The group numbers are combined as the digits of a
 //! mixed-radix number, the first group most significant.
-//! Finally the side on move is the lowest bit: White on
-//! move is even, Black on move is odd.
 
 use crate::board::*;
 use crate::tablebase::Material;
@@ -171,15 +170,14 @@ impl TableIndex {
         TableIndex { groups, nboards }
     }
 
-    /// Number of positions, counting each board once with
-    /// each side on move.
+    /// Number of positions: one for each board.
     pub fn npositions(&self) -> usize {
-        2 * self.nboards
+        self.nboards
     }
 
-    /// Index of the given position. The board must have
+    /// Index of the given board. The board must have
     /// exactly the material this index was made for.
-    pub fn index(&self, board: &Board, on_move: Color) -> usize {
+    pub fn index(&self, board: &Board) -> usize {
         // Where each piece stands, as square bit masks.
         let mut squares = [[0u32; NRANKS]; NCOLORS];
         for r in 0..NROWS {
@@ -213,23 +211,18 @@ impl TableIndex {
             index = index * group.ways + number;
             occupied |= mine;
         }
-        2 * index + on_move as usize
+        index
     }
 
-    /// The position with the given index: the inverse of
+    /// The board with the given index: the inverse of
     /// `index()`.
-    pub fn position(&self, index: usize) -> (Board, Color) {
+    pub fn position(&self, index: usize) -> Board {
         assert!(index < self.npositions());
-        let on_move = if index.is_multiple_of(2) {
-            White
-        } else {
-            Black
-        };
 
-        // Split the board index into one number per group,
-        // the last group least significant.
+        // Split the index into one number per group, the
+        // last group least significant.
         let mut numbers = vec![0; self.groups.len()];
-        let mut rest = index / 2;
+        let mut rest = index;
         for (group, number) in self.groups.iter().zip(numbers.iter_mut()).rev() {
             *number = rest % group.ways;
             rest /= group.ways;
@@ -255,7 +248,7 @@ impl TableIndex {
                 occupied |= 1 << s;
             }
         }
-        (board, on_move)
+        board
     }
 }
 
@@ -284,11 +277,11 @@ mod tests {
             let material: Material = desc.parse().unwrap();
             let index = TableIndex::new(material);
             let boards: HashSet<Board> = place_all(material).into_iter().collect();
-            assert_eq!(2 * boards.len(), index.npositions(), "{}", desc);
+            assert_eq!(boards.len(), index.npositions(), "{}", desc);
             for i in 0..index.npositions() {
-                let (board, on_move) = index.position(i);
+                let board = index.position(i);
                 assert!(boards.contains(&board), "{}: bad board\n{}", desc, board);
-                assert_eq!(index.index(&board, on_move), i, "{}", desc);
+                assert_eq!(index.index(&board), i, "{}", desc);
             }
         }
     }

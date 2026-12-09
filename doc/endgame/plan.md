@@ -2,9 +2,10 @@
 Bart Massey and Claude, 2026-12-06
 
 This is the working plan for finishing `endgame.rs`, the
-endgame tablebase builder. It supersedes the "White always
-on move" representation described in `endgame.md` and in
-the old header comment of `endgame.rs`.
+endgame tablebase builder. It supersedes the design
+described in `endgame.md` and in the old header comment
+of `endgame.rs`, though like that design it stores only
+positions with White on move.
 
 ## Starting Point
 
@@ -29,11 +30,16 @@ and speed until size and speed become the problem.
   unmove generator, rather than sweeping all positions
   forward until nothing changes.
 
-* **No symmetry pruning.** Tables store every placement of
-  the pieces with *either* side on move. Color-flip and
-  left-right mirror symmetry are used as test oracles
-  instead: a correct table must agree with itself under
-  both.
+* **White on move only.** A position with Black on move
+  has the value of its flipped board, colors swapped and
+  board turned over, with White on move, so tables store
+  only positions with White on move: `KQk` with Black on
+  move is found in the `Kkq` table. This halves the
+  tables. The solver still works on both sides on move,
+  solving a material and its flip together. No other
+  symmetry is used: left-right mirror symmetry serves as a
+  test oracle, since a correct table must agree with
+  itself under it.
 
 * **No uncapturing.** Unmoves never put a captured piece
   back and never unpromote a queen. A table for a piece set
@@ -78,7 +84,8 @@ and speed until size and speed become the problem.
 
 ## The Solver
 
-For one piece set, with both sides on move:
+For one piece set, with both sides on move, which gives
+the tables for the piece set and its flip:
 
 1. Enumerate every legal placement (both kings present,
    pawns only on ranks 2–5) with each side on move.
@@ -144,8 +151,8 @@ longest losses without ever revising a solved value.
 
 6. **Dense indexing.** Replace hash maps with an index
    computed from piece placements, so that 5-piece tables
-   fit comfortably in memory. Still no symmetry pruning.
-   See "The Dense Index" below.
+   fit comfortably in memory. See "The Dense Index"
+   below.
 
 7. **Save and load.** One binary file per piece set. The
    builder loads whole files; the engine reads single
@@ -160,15 +167,16 @@ longest losses without ever revising a solved value.
 
 9. **Coverage.** All 3- and 4-piece tables, then all
    5-piece tables, built in parallel by `endgame`. With
-   pawns restricted to their 20 squares, the 55 4-piece
-   tables hold 57 million positions (one byte each on
-   disk) and the 220 5-piece tables hold 4.6 billion; the
-   largest table, with no pawns, holds 34 million.
+   pawns restricted to their 20 squares and White always
+   on move, the 55 4-piece tables hold 28 million
+   positions (one byte each on disk) and the 220 5-piece
+   tables hold 2.3 billion; the largest table, with no
+   pawns, holds 17 million.
 
 ## The Dense Index
 
 `TableIndex` in `src/game/tablebase/index.rs` numbers the
-positions of one material from 0 with no gaps, so a table
+boards of one material from 0 with no gaps, so a table
 is a plain byte array. The pieces are placed in groups of
 identical pieces: white pawns, black pawns, the other
 non-king pieces, then the kings. Each group takes a set of
@@ -178,11 +186,19 @@ group the same in every position, so each group has a
 fixed number of placements, `C(free, count)`. A group's
 placement is numbered with the combinatorial number
 system, which handles identical pieces without any
-special case; the group numbers are the digits of a
-mixed-radix number; and the side on move is the low bit.
+special case; and the group numbers are the digits of a
+mixed-radix number.
 The module documentation gives the details.
 
 ## Status
+
+2026-12-08 (last): tables now store only positions with
+White on move, halving them. A material and its flip are
+solved together, which also halves the solving: on 24
+CPUs, building and verifying every table with up to 5
+pieces now takes 12 minutes and 5.2 GB of memory, and the
+tables take 2.3 GB. Each new table holds exactly the
+White-on-move half of the old one.
 
 2026-12-08 (later): results longer than 80 plies are now
 recorded as draws, rather than as a special long length
@@ -213,7 +229,8 @@ with the tables than without.
 Lengths are now capped at 80 plies, a whole game. This
 keeps one byte per position, and solver bookkeeping at 4
 bytes per position, for the eventual 6-piece tables: 715
-tables, 270 billion positions, 270 GB.
+tables, 270 billion positions, 270 GB (half that with
+White always on move).
 
 2026-12-07: steps 1–7 are done, and every table with up to
 5 pieces is built: 286 tables, 4.7 GB. With the dense
@@ -242,14 +259,15 @@ on step 6.
 
 Table files hold a text header line, `woodpieces tablebase
 <version> <material> <positions>`, then one byte per
-position in `TableIndex` order: 0 for a draw, `n` for
-`Win(n)`, and `0x80 + n` for `Loss(n)`, with `n` at most
-80. The current format is version 5. Older files are no
-longer read: version 1 used a different order, version 2
-overflowed at 127 plies, version 3 relied on wins taking
-an odd number of plies and losses an even number, and
-version 4 marked results longer than 80 plies with a
-special length.
+position with White on move, in `TableIndex` order: 0 for
+a draw, `n` for `Win(n)`, and `0x80 + n` for `Loss(n)`,
+with `n` at most 80. The current format is version 6.
+Older files are no longer read: version 1 used a different
+order, version 2 overflowed at 127 plies, version 3 relied
+on wins taking an odd number of plies and losses an even
+number, version 4 marked results longer than 80 plies with
+a special length, and version 5 stored both sides on
+move.
 
 The longest forced win with up to 4 pieces is 73 plies,
 in `KNkp` and `KPkn`: nearly a whole 80-ply game.

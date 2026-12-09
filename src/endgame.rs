@@ -45,18 +45,16 @@ fn report(material: Material, table: &Table, show: bool) {
         how,
         table.build_time.as_secs_f64(),
     );
-    for on_move in [White, Black] {
-        let counts = table.counts(on_move);
-        println!(
-            "  {} on move: {} wins, {} losses, {} draws",
-            on_move, counts.wins, counts.losses, counts.draws,
-        );
-    }
+    let counts = table.counts();
+    println!(
+        "  White on move: {} wins, {} losses, {} draws",
+        counts.wins, counts.losses, counts.draws,
+    );
     if let Some(loss) = table.longest_loss() {
         println!("  longest loss: {}", loss);
     }
-    if let Some((board, on_move, value)) = table.deepest_win() {
-        println!("  deepest win: {} for {} on move", value, on_move);
+    if let Some((board, value)) = table.deepest_win() {
+        println!("  deepest win: {}", value);
         if show {
             print!("{}", board);
         }

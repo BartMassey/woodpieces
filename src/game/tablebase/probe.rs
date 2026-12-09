@@ -138,11 +138,12 @@ impl DiskTablebase {
         if !has_at_most(board, self.max_pieces) {
             return Ok(None);
         }
-        let material = Material::of(board);
+        let board = stored_board(board, on_move);
+        let material = Material::of(&board);
         let Some(table) = self.files.get_mut(&material) else {
             return Ok(None);
         };
-        let index = table.index.index(board, on_move);
+        let index = table.index.index(&board);
         if let Some(&value) = self.cache.get(&(material, index)) {
             return Ok(Some(value));
         }

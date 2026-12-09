@@ -10,9 +10,19 @@
 //!
 //! A tablebase holds one table for each collection of
 //! pieces ("material") it knows about. A table records the
-//! value of every position with exactly that material, with
-//! either side on move, that is a forced win or loss for
-//! the side on move. Positions not recorded are draws.
+//! value of every position with exactly that material and
+//! White on move: a forced win or loss for White, or a
+//! draw.
+//!
+//! A position with Black on move has the same value as its
+//! flipped board, with the colors swapped and the board
+//! turned over, with White on move. So it is looked up that
+//! way, in the table for the flipped material: `KQk` with
+//! Black on move is found in the `Kkq` table. Storing only
+//! one side on move halves the size of the tables. The
+//! solver still works on both sides on move at once, so
+//! the tables for a material and its flip are built
+//! together.
 //!
 //! Values count plies to the end of the game, exactly as
 //! the search does: `Win(n)` means the side on move
@@ -30,8 +40,8 @@
 //! a draw.
 //!
 //! Each table is an array of one-byte value codes (see
-//! `encode_value()`), one per position, in the order given
-//! by the dense index of the `index` module. A table file
+//! `encode_value()`), one per board, in the order given by
+//! the dense index of the `index` module. A table file
 //! is the same array after a one-line text header.
 //! `Tablebase` builds tables and holds them in memory;
 //! `DiskTablebase` looks values up in table files without
@@ -119,6 +129,30 @@ impl Material {
     fn remove(&mut self, piece: Piece) {
         assert!(self.count(piece) > 0);
         self.0[piece.color as usize][piece.rank as usize] -= 1;
+    }
+
+    /// The material with the colors swapped.
+    pub fn flip(&self) -> Material {
+        let [white, black] = self.0;
+        Material([black, white])
+    }
+
+    /// This material and its flip, whose tables are built
+    /// together, or just this material if it is its own
+    /// flip.
+    pub fn pair(&self) -> Vec<Material> {
+        let flipped = self.flip();
+        if flipped == *self {
+            vec![*self]
+        } else {
+            vec![*self, flipped]
+        }
+    }
+
+    /// The material that stands for this material's pair:
+    /// the lesser of it and its flip.
+    pub fn canonical(&self) -> Material {
+        (*self).min(self.flip())
     }
 
     /// Every material with both kings and `extra` other
@@ -298,8 +332,9 @@ pub fn place_all(material: Material) -> Vec<Board> {
 /// Version of the table file format. Version 2 stored
 /// values in `TableIndex` order. Version 5 records results
 /// longer than `MAX_PLIES` as draws, and uses the value
-/// codes of `encode_value()`.
-const TABLE_FILE_VERSION: u32 = 5;
+/// codes of `encode_value()`. Version 6 stores only
+/// positions with White on move.
+const TABLE_FILE_VERSION: u32 = 6;
 
 /// The longest result, in plies, that tables record: a
 /// whole game of 40 moves. Any longer result is a draw by
@@ -317,6 +352,16 @@ pub fn parent_value(child: PosnValue) -> PosnValue {
         Loss(n) if n < MAX_PLIES => Win(n + 1),
         Win(_) | Loss(_) | Draw => Draw,
         Playing(_) => panic!("child value still playing"),
+    }
+}
+
+/// The board a position is stored as, in the table for that
+/// board's material, with White on move: the board itself
+/// with White on move, or flipped with Black on move.
+pub fn stored_board(board: &Board, on_move: Color) -> Board {
+    match on_move {
+        White => board.clone(),
+        Black => board.flip(),
     }
 }
 
@@ -406,7 +451,8 @@ pub struct Counts {
 }
 
 impl Table {
-    /// Number of positions, drawn ones included.
+    /// Number of positions, drawn ones included. Every
+    /// position has White on move.
     pub fn npositions(&self) -> usize {
         self.codes.len()
     }
@@ -423,12 +469,10 @@ impl Table {
         (0..self.codes.len()).map(|i| (i, self.value_at(i)))
     }
 
-    /// Count the wins, losses and draws for the side on
-    /// move, over positions with the given side on move.
-    pub fn counts(&self, on_move: Color) -> Counts {
+    /// Count the wins, losses and draws for White, on move.
+    pub fn counts(&self) -> Counts {
         let mut counts = Counts::default();
-        // White is on move at even indices, Black at odd.
-        for (_, value) in self.values().skip(on_move as usize).step_by(2) {
+        for (_, value) in self.values() {
             match value {
                 Win(_) => counts.wins += 1,
                 Loss(_) => counts.losses += 1,
@@ -442,13 +486,12 @@ impl Table {
     /// A won position with the longest shortest win, and
     /// its value, if there are any won positions. Ties go
     /// to the lowest index, so the choice is repeatable.
-    pub fn deepest_win(&self) -> Option<(Board, Color, PosnValue)> {
+    pub fn deepest_win(&self) -> Option<(Board, PosnValue)> {
         let (i, value) = self
             .values()
             .filter(|(_, v)| matches!(v, Win(_)))
             .min_by(|(ia, va), (ib, vb)| va.cmp(vb).then(ia.cmp(ib)))?;
-        let (board, on_move) = self.index.position(i);
-        Some((board, on_move, value))
+        Some((self.index.position(i), value))
     }
 
     /// The longest loss in the table, if there are any lost
@@ -458,6 +501,53 @@ impl Table {
             .map(|(_, v)| v)
             .filter(|v| matches!(v, Loss(_)))
             .max()
+    }
+}
+
+/// The positions the solver works on: every position of one
+/// material, with either side on move. Those with White on
+/// move come first, in the order of the material's table.
+/// Those with Black on move follow, in the order of the
+/// flipped material's table, where they are stored. So the
+/// solved values split into the two tables as they are.
+struct SolverIndex {
+    /// Index for White on move.
+    white: TableIndex,
+    /// Index for Black on move, of the flipped material.
+    black: TableIndex,
+}
+
+impl SolverIndex {
+    /// The solver index for the given material.
+    fn new(material: Material) -> SolverIndex {
+        SolverIndex {
+            white: TableIndex::new(material),
+            black: TableIndex::new(material.flip()),
+        }
+    }
+
+    /// Number of positions.
+    fn npositions(&self) -> usize {
+        self.white.npositions() + self.black.npositions()
+    }
+
+    /// Index of the given position.
+    fn index(&self, board: &Board, on_move: Color) -> usize {
+        match on_move {
+            White => self.white.index(board),
+            Black => self.white.npositions() + self.black.index(&board.flip()),
+        }
+    }
+
+    /// The position with the given index: the inverse of
+    /// `index()`.
+    fn position(&self, index: usize) -> (Board, Color) {
+        let nwhite = self.white.npositions();
+        if index < nwhite {
+            (self.white.position(index), White)
+        } else {
+            (self.black.position(index - nwhite).flip(), Black)
+        }
     }
 }
 
@@ -605,16 +695,17 @@ impl Tablebase {
     /// ignoring the move-40 rule. Returns `None` if there
     /// is no table for the position's material.
     pub fn value(&self, board: &Board, on_move: Color) -> Option<PosnValue> {
-        let table = self.tables.get(&Material::of(board))?;
-        Some(table.value_at(table.index.index(board, on_move)))
+        let board = stored_board(board, on_move);
+        let table = self.tables.get(&Material::of(&board))?;
+        Some(table.value_at(table.index.index(&board)))
     }
 
-    /// Get the table for the given material into memory,
-    /// first doing the same for every table it depends on.
-    /// Each table is loaded from its table file if there is
-    /// one, and otherwise solved and then saved, if this
-    /// tablebase keeps files. Returns the materials newly
-    /// added, in the order added.
+    /// Get the tables for the given material and its flip
+    /// into memory, first doing the same for every table
+    /// they depend on. Tables are loaded from their table
+    /// files if there are any, and otherwise solved and
+    /// then saved, if this tablebase keeps files. Returns
+    /// the materials newly added, in the order added.
     pub fn build(&mut self, material: Material) -> Result<Vec<Material>, TableFileError> {
         let mut added = Vec::new();
         self.build_into(material, &mut added)?;
@@ -635,33 +726,43 @@ impl Tablebase {
         for exit in material.exits() {
             self.build_into(exit, added)?;
         }
-        let table = self.obtain(material)?;
-        self.tables.insert(material, Arc::new(table));
-        added.push(material);
+        for (m, table) in self.obtain(material)? {
+            self.tables.insert(m, Arc::new(table));
+            added.push(m);
+        }
         Ok(())
     }
 
-    /// Get the table for the given material: load it from
-    /// its table file if this tablebase keeps files and the
-    /// file exists, and otherwise solve it, saving it if
-    /// this tablebase keeps files. Solving needs the tables
-    /// for all its exits.
-    fn obtain(&self, material: Material) -> Result<Table, TableFileError> {
-        match self.table_path(material) {
-            Some(path) if path.exists() => Self::load(material, &path),
-            path => {
-                let table = self.solve(material);
-                if let Some(path) = path {
-                    Self::save(material, &table, &path)?;
-                }
-                Ok(table)
+    /// Get the tables for the given material's pair (see
+    /// `Material::pair()`), in the same order: load them
+    /// from their table files if this tablebase keeps files
+    /// and they all exist, and otherwise solve them, saving
+    /// them if this tablebase keeps files. Solving needs the
+    /// tables for all the material's exits and their flips.
+    fn obtain(&self, material: Material) -> Result<Vec<(Material, Table)>, TableFileError> {
+        let pair = material.pair();
+        let paths: Option<Vec<PathBuf>> = pair.iter().map(|&m| self.table_path(m)).collect();
+        if let Some(ref paths) = paths
+            && paths.iter().all(|path| path.exists())
+        {
+            return pair
+                .iter()
+                .zip(paths)
+                .map(|(&m, path)| Ok((m, Self::load(m, path)?)))
+                .collect();
+        }
+        let tables = self.solve(material);
+        if let Some(paths) = paths {
+            for ((m, table), path) in tables.iter().zip(&paths) {
+                Self::save(*m, table, path)?;
             }
         }
+        Ok(tables)
     }
 
     /// A tablebase sharing this one's tables for the given
     /// materials, which must be present, and keeping files
-    /// in the same place.
+    /// in the same place. Repeated materials are fine.
     fn subset(&self, materials: &[Material]) -> Tablebase {
         let tables = materials
             .iter()
@@ -737,13 +838,16 @@ impl Tablebase {
         Child::Outside(value)
     }
 
-    /// Solve the table for the given material by retrograde
-    /// analysis. Tables for all its exits must already be
-    /// built.
-    fn solve(&self, material: Material) -> Table {
+    /// Solve the tables for the given material's pair (see
+    /// `Material::pair()`) by retrograde analysis, solving
+    /// every position of the material with either side on
+    /// move. Returns the tables in the same order as the
+    /// pair. Tables for all the material's exits and their
+    /// flips must already be built.
+    fn solve(&self, material: Material) -> Vec<(Material, Table)> {
         let start_time = Instant::now();
 
-        let index = TableIndex::new(material);
+        let index = SolverIndex::new(material);
         let npositions = index.npositions();
         let mut nodes = vec![Node::default(); npositions];
         // The solved value codes. Every solved value has a
@@ -837,16 +941,37 @@ impl Tablebase {
             round += 1;
         }
 
-        Table {
-            index,
+        // Split the values into the two tables.
+        let build_time = start_time.elapsed();
+        let black_codes = codes.split_off(index.white.npositions());
+        let white = Table {
+            index: index.white,
             codes,
-            build_time: start_time.elapsed(),
+            build_time,
             loaded: false,
+        };
+        let flipped = material.flip();
+        if flipped == material {
+            // Both halves hold the same positions, solved
+            // separately: a free check of the solver.
+            assert!(
+                black_codes == white.codes,
+                "{} solved differently with each side on move",
+                material
+            );
+            return vec![(material, white)];
         }
+        let black = Table {
+            index: index.black,
+            codes: black_codes,
+            build_time,
+            loaded: false,
+        };
+        vec![(material, white), (flipped, black)]
     }
 
-    /// Check that every position of the given material has
-    /// the value its children say it should: the best, for
+    /// Check that every position in the table for the given
+    /// material has the value its children say it should: the best, for
     /// the side on move, of the negated child values one
     /// ply further on. A position with no moves must be
     /// `Loss(0)`.
@@ -863,8 +988,9 @@ impl Tablebase {
         let table = self
             .table(material)
             .ok_or_else(|| format!("no table for {}", material))?;
+        let on_move = White;
         for i in 0..table.npositions() {
-            let (board, on_move) = table.index.position(i);
+            let board = table.index.position(i);
             let mut expected = None;
             for m in board.movegen(on_move) {
                 let value = if board.squares[m.end.r][m.end.c].rank() == Some(King) {
@@ -922,7 +1048,8 @@ impl Tablebase {
             // Multiplicative hashing spreads the sample
             // across the table.
             let i = ((k as u128 + 1) * 0x9e37_79b9_7f4a_7c15 % npositions as u128) as usize;
-            let (ref board, ref on_move) = index.position(i);
+            let board = &index.position(i);
+            let on_move = &White;
             let mut posn = Posn::new(*on_move, 1, board);
             // Searching below the player's nominal top level
             // returns a bare value, and avoids the top-level
@@ -1044,13 +1171,15 @@ mod tests {
         // evicts, and every position is looked up twice so
         // that some come from the cache.
         let mut disk = DiskTablebase::open(&dir, 100).unwrap();
-        assert_eq!((disk.ntables(), disk.max_pieces()), (3, 3));
+        assert_eq!((disk.ntables(), disk.max_pieces()), (5, 3));
         let table = saved.table(m).unwrap();
         for _ in 0..2 {
             for i in 0..table.npositions() {
-                let (board, on_move) = table.index.position(i);
-                let value = disk.value(&board, on_move).unwrap();
-                assert!(value == Some(table.value_at(i)));
+                let board = table.index.position(i);
+                for on_move in [White, Black] {
+                    let value = disk.value(&board, on_move).unwrap();
+                    assert!(value == saved.value(&board, on_move));
+                }
             }
         }
         // There is no table for a material never built.
@@ -1156,27 +1285,45 @@ mod tests {
     }
 
     /// Build some tables and check them for consistency and
-    /// symmetry.
+    /// mirror symmetry.
     #[test]
     fn tables_consistent_and_symmetric() {
         let mut tb = Tablebase::new();
         let mut built = tb.build(material("KPk")).unwrap();
         let names: Vec<String> = built.iter().map(|m| m.to_string()).collect();
-        assert_eq!(names, vec!["Kk", "KQk", "KPk"]);
-        // Flipping changes the colors, so the color-swapped
-        // tables are needed to check flip symmetry.
-        built.extend(tb.build(material("Kkp")).unwrap());
-        assert_eq!(built.len(), 5);
+        assert_eq!(names, vec!["Kk", "KQk", "Kkq", "KPk", "Kkp"]);
+        // `Kk` is its own flip, so its solve checks both
+        // sides on move against each other.
+        built.extend(tb.build(material("KRk")).unwrap());
+        assert_eq!(built.len(), 7);
         for m in built {
             tb.verify(m).unwrap_or_else(|e| panic!("{}: {}", m, e));
             for board in place_all(m) {
                 for on_move in [White, Black] {
                     let value = tb.value(&board, on_move);
+                    assert!(value.is_some());
                     assert!(value == tb.value(&board.mirror(), on_move));
-                    let flipped = tb.value(&board.flip(), on_move.opponent());
-                    assert!(value.is_some() && flipped.is_some());
-                    assert!(value == flipped, "flip mismatch\n{}", board);
                 }
+            }
+        }
+    }
+
+    /// Solving a pair of tables from either material of the
+    /// pair must give the same tables: a check of the solver
+    /// under color flip.
+    #[test]
+    fn pairs_solve_the_same_either_way() {
+        let mut tb = Tablebase::new();
+        tb.build(material("KPk")).unwrap();
+        tb.build(material("KRk")).unwrap();
+        for m in [material("KPk"), material("KRk")] {
+            let mut one = tb.solve(m);
+            let mut other = tb.solve(m.flip());
+            assert_eq!(one.len(), 2);
+            other.reverse();
+            for ((ma, a), (mb, b)) in one.drain(..).zip(other) {
+                assert_eq!(ma, mb);
+                assert!(a.codes == b.codes, "{} differs", ma);
             }
         }
     }

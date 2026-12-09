@@ -1,8 +1,8 @@
 # Distributing the Endgame Tables
 Bart Massey and Claude, 2026-12-08
 
-The endgame tables are too big for the Git repository: 4.7
-GB for every table with up to 5 pieces, and about 270 GB
+The endgame tables are too big for the Git repository: 2.3
+GB for every table with up to 5 pieces, and about 135 GB
 for 6 pieces. For now they are available on request, and
 anyone can build them with `endgame` instead. This is the
 plan for publishing them.
@@ -20,8 +20,8 @@ plan for publishing them.
   perhaps 7-piece tables are coming.
 * Little to maintain.
 
-GitHub LFS fails the last two: its free quota allows about
-two full downloads of the 5-piece tables a month, and the
+GitHub LFS fails the last two: its free quota allows only
+a few full downloads of the 5-piece tables a month, and the
 6-piece tables would not fit at all. Portland State has
 disk and bandwidth to spare, so the tables will live
 there.
@@ -68,5 +68,5 @@ everyone fetching that way needs `git-lfs` installed.
 The 5-piece tables are kept on Bart's machine, outside the
 repository, in a directory that is not backed up: they can
 always be rebuilt. Building and verifying them all with
-`endgame --all 5 --verify` takes about 25 minutes on 24
+`endgame --all 5 --verify` takes about 12 minutes on 24
 CPUs.
