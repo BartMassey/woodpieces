@@ -1,8 +1,13 @@
-# The hand-picked evaluation weights Wood Pieces has always
-# used. Material values of the pieces, in pawns.
+# The hand-picked evaluation weights Wood Pieces used
+# before it had any weights but the pieces'. Material
+# values of the pieces, in pawns.
 [pieces]
 pawn = 1.0
 knight = 1.5
 bishop = 3.0
 rook = 4.0
 queen = 6.0
+
+# Bonus for a pawn a step from promotion (default 1.0).
+[pawns]
+advanced = 0.0

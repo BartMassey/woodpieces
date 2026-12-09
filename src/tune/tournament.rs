@@ -263,11 +263,13 @@ pub struct Clop {
 }
 
 /// Tuned piece values, in pawns, of the weights in a file, or
-/// of the original weights.
+/// of the original weights, which games played without a
+/// weights file used before the default weights had more
+/// than piece values.
 fn tuned_values(eval: &Option<String>) -> anyhow::Result<[f64; 4]> {
     let weights = match eval {
         Some(path) => Eval::load(path).map_err(|e| anyhow!("{}: {}", path, e))?,
-        None => Eval::default(),
+        None => Eval::ORIGINAL,
     };
     let value = |rank| weights.piece_value(Piece { color: White, rank }) as f64;
     let pawn = value(Pawn);

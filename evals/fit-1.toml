@@ -10,3 +10,8 @@ knight = 2.73
 bishop = 3.31
 rook = 3.22
 queen = 6.98
+
+# No bonus for advanced pawns, as when these weights were
+# used in the games of traces/match1 and traces/clop.
+[pawns]
+advanced = 0.0

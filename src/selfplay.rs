@@ -46,7 +46,7 @@
 //!
 //! With `--schedule FILE`, each line of the file is one game:
 //! White's weights file, then Black's, with `-` for the
-//! original weights.
+//! engine's default weights.
 
 #[allow(unused_macros)]
 #[macro_use]
@@ -96,7 +96,7 @@ struct Record {
     /// The game's line in the schedule, if any.
     scheduled: Option<usize>,
     /// The weights files of White's and Black's engines, if
-    /// not the original weights.
+    /// not the default weights.
     evals: [Option<String>; 2],
 }
 
@@ -295,7 +295,7 @@ fn connect(
 }
 
 /// One game to play: the weights files for White's and
-/// Black's engines, if not the original weights, and the
+/// Black's engines, if not the default weights, and the
 /// game's line in the schedule, if any.
 #[derive(Clone)]
 struct Pairing {
@@ -304,7 +304,7 @@ struct Pairing {
 }
 
 /// Read a schedule: each line names White's weights file,
-/// then Black's, with `-` for the original weights.
+/// then Black's, with `-` for the default weights.
 fn read_schedule(path: &Path) -> anyhow::Result<Vec<Pairing>> {
     let text = fs::read_to_string(path)
         .with_context(|| format!("could not read schedule {}", path.display()))?;
@@ -453,7 +453,7 @@ fn run() -> anyhow::Result<()> {
         "",
         "schedule",
         "play the games listed in FILE instead: one per line, \
-         White's weights file then Black's, - for the original",
+         White's weights file then Black's, - for the default",
         "FILE",
     );
     opts.optopt("", "clock", "clock shown to each side (default 60)", "SECS");

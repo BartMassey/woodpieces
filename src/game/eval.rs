@@ -154,11 +154,12 @@ impl Eq for PosnValue {}
 /// position it is at up to date, move by move, with
 /// `move_delta()`.
 ///
-/// Weights files are TOML, and name each piece, so that a
-/// hand-edited file cannot get the pieces mixed up. Every
-/// piece must be given, and nothing else may be. This is
-/// `evals/original.toml`, the hand-picked values the
-/// engine has always used:
+/// Weights files are TOML, and name each weight, so that a
+/// hand-edited file cannot get them mixed up. Every piece
+/// must be given; the other weights have defaults; nothing
+/// else may be given. This is `evals/original.toml`, the
+/// hand-picked values the engine used before it had any
+/// weights but the pieces':
 ///
 /// ```toml
 /// # Material values of the pieces, in pawns.
@@ -168,12 +169,18 @@ impl Eq for PosnValue {}
 /// bishop = 3.0
 /// rook = 4.0
 /// queen = 6.0
+///
+/// # Bonus for a pawn a step from promotion (default 1.0).
+/// [pawns]
+/// advanced = 0.0
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Eval {
     /// Material values of the pieces other than the king,
     /// indexed by rank.
     piece_values: [f32; NRANKS - 1],
+    /// Bonus for a pawn a step from promotion.
+    advanced_pawn: f32,
 }
 
 /// The layout of an evaluation weights file.
@@ -181,6 +188,23 @@ pub struct Eval {
 #[serde(deny_unknown_fields)]
 struct EvalFile {
     pieces: PieceValues,
+    #[serde(default)]
+    pawns: PawnValues,
+}
+
+/// The pawn bonuses in an evaluation weights file.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct PawnValues {
+    advanced: f32,
+}
+
+impl Default for PawnValues {
+    fn default() -> Self {
+        PawnValues {
+            advanced: Eval::DEFAULT.advanced_pawn,
+        }
+    }
 }
 
 /// The piece values in an evaluation weights file.
@@ -206,7 +230,7 @@ pub use EvalFileError::*;
 
 impl Default for Eval {
     fn default() -> Self {
-        Eval::ORIGINAL
+        Eval::DEFAULT
     }
 }
 
@@ -215,17 +239,27 @@ impl FromStr for Eval {
 
     /// Read weights in the weights file format.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let EvalFile { pieces: p } = toml::from_str(s)?;
+        let EvalFile { pieces: p, pawns } = toml::from_str(s)?;
         Ok(Eval {
             piece_values: [p.pawn, p.knight, p.bishop, p.rook, p.queen],
+            advanced_pawn: pawns.advanced,
         })
     }
 }
 
 impl Eval {
-    /// The hand-picked weights the engine has always used.
+    /// The hand-picked weights the engine used before it had
+    /// any weights but the pieces'.
     pub const ORIGINAL: Eval = Eval {
         piece_values: [1.0, 1.5, 3.0, 4.0, 6.0],
+        advanced_pawn: 0.0,
+    };
+
+    /// The weights used when none are given: the original
+    /// piece values, with the default weights for the rest.
+    pub const DEFAULT: Eval = Eval {
+        advanced_pawn: 1.0,
+        ..Eval::ORIGINAL
     };
 
     /// Read weights from the weights file at `path`.
@@ -242,19 +276,39 @@ impl Eval {
         }
     }
 
+    /// Value of the contents of a square in board row `row`:
+    /// the piece's material value, with the bonus for a pawn
+    /// a step from promotion. Empty squares and kings are
+    /// worth nothing.
+    fn square_value(&self, square: Square, row: usize) -> f32 {
+        match square {
+            Empty => 0.0,
+            Full(piece) if piece.rank == King => 0.0,
+            Full(piece) => {
+                let advanced_row = match piece.color {
+                    White => NROWS - 2,
+                    Black => 1,
+                };
+                let mut value = self.piece_value(piece);
+                if piece.rank == Pawn && row == advanced_row {
+                    value += self.advanced_pawn;
+                }
+                value
+            }
+        }
+    }
+
     /// Material value of the board for the given side: the
     /// value of its pieces less the value of its opponent's.
     pub fn material(&self, board: &Board, on_move: Color) -> f32 {
         let mut value = 0.0;
-        for square in board.squares.iter().flatten() {
-            if let Full(piece) = *square
-                && piece.rank != King
-            {
-                let pv = self.piece_value(piece);
-                if piece.color == on_move {
-                    value += pv;
+        for (row, squares) in board.squares.iter().enumerate() {
+            for &square in squares {
+                let sv = self.square_value(square, row);
+                if square.color() == Some(on_move) {
+                    value += sv;
                 } else {
-                    value -= pv;
+                    value -= sv;
                 }
             }
         }
@@ -266,19 +320,12 @@ impl Eval {
     /// information `undo`. The move must not have captured a
     /// king.
     pub fn move_delta(&self, board: &Board, m: &Move, undo: &Undo) -> f32 {
-        let square_value = |s: Square| match s {
-            Empty => 0.0,
-            Full(piece) if piece.rank == King => 0.0,
-            Full(piece) => self.piece_value(piece),
-        };
-
         if let Some(King) = undo.dest.rank() {
             panic!("move delta for a king capture")
         };
-        let (_, (re, ce)) = m.coords();
-        // The destination value differs from the source value
-        // only for a promotion.
-        square_value(board.squares[re][ce]) - square_value(undo.source) + square_value(undo.dest)
+        let ((rs, _), (re, ce)) = m.coords();
+        self.square_value(board.squares[re][ce], re) - self.square_value(undo.source, rs)
+            + self.square_value(undo.dest, re)
     }
 }
 
@@ -313,6 +360,18 @@ fn weights_file_errors() {
     let missing: Vec<&str> = good.lines().filter(|l| !l.starts_with("queen")).collect();
     assert!(missing.join("\n").parse::<Eval>().is_err());
     assert!(format!("{}king = 100.0\n", good).parse::<Eval>().is_err());
+    let advanced: Eval = good
+        .replace("advanced = 0.0", "advanced = 2.5")
+        .parse()
+        .unwrap();
+    assert_eq!(advanced.advanced_pawn, 2.5);
+    assert!(good.replace("advanced", "advance").parse::<Eval>().is_err());
+    let pieces: String = good
+        .lines()
+        .take_while(|l| !l.starts_with("[pawns]"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(pieces.parse::<Eval>().unwrap(), Eval::DEFAULT);
 }
 
 #[test]
@@ -324,7 +383,9 @@ fn move_delta_tracks_material() {
          knight = 2.25\n\
          bishop = 1.125\n\
          rook = 5.5\n\
-         queen = 3.25\n"
+         queen = 3.25\n\
+         [pawns]\n\
+         advanced = 0.625\n"
         .parse()
         .unwrap();
     for _ in 0..50 {
