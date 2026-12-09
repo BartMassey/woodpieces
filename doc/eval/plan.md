@@ -53,18 +53,37 @@ values themselves.
    gain value as the board empties, and with only four
    ranks to go, a pawn is never far from promoting.
 
-2. **Self-play data.** Generate games with the engine at
-   modest depth, with randomized early moves for variety,
-   and label every position with its game's result. Fit
-   piece values to these, perhaps as two sets, middlegame
-   and endgame, blended by the material left on the board.
+2. **Self-play traces.** `self-play` is a stripped-down
+   IMCS server that starts its own games: for each game it
+   runs two `woodpieces` processes that connect to it as
+   ordinary IMCS clients, one offering and one accepting.
+   It relays and times the moves and keeps the position,
+   but does not referee. The first trace is 10,000 games
+   with the current weights, one minute per side (1.5
+   seconds a move over 40 moves), the default
+   transposition table and the endgame tables. The
+   engine's random choice among equally valued moves gives
+   the games their variety.
 
-3. **Matches.** A match runner that plays two players
-   against each other, alternating colors, from a varied
-   set of starting positions, and reports the score with
-   its statistical uncertainty.
+3. **Piece values from game positions.** Fit piece values
+   again, as in step 1, to the first 5-piece position of
+   each game in the trace (`tune --traces`), labeled with
+   the game's result. These positions come from play, not
+   from every legal placement. Fitting the same positions
+   to their table values shows how much the move-40 rule
+   changes the results. Then fit positions with more
+   pieces, perhaps as two sets of values, middlegame and
+   endgame, blended by the material left on the board.
 
-4. **Better features.** With fitting and matches in place,
+4. **Matches.** Each searching player owns its evaluation
+   weights, read from a TOML file (`woodpieces --eval`;
+   `self-play --white-eval`, `--black-eval`). A match mode
+   for `self-play` plays two sets of weights against each
+   other, alternating colors, from a varied set of
+   starting positions, and reports the score with its
+   statistical uncertainty.
+
+5. **Better features.** With fitting and matches in place,
    try richer features: hand-written ones such as center
    control, attacks and x-ray attacks, or free ones such as
    piece-square tables. Keep whatever wins matches.
@@ -72,7 +91,7 @@ values themselves.
    like piece-square tables, keep the engine's incremental
    evaluation cheap.
 
-5. **Opening book.** Resume the opening book plan with the
+6. **Opening book.** Resume the opening book plan with the
    new evaluator.
 
 ## Status
@@ -105,4 +124,14 @@ pulls values together and makes the move worth a lot. And
 when either of two pieces wins outright, the results cannot
 say which is worth more, so the values bunch up when there
 are few pieces. The 5-piece tables, with the most balanced
-material, say the most. Step 2 is next.
+material, say the most.
+
+2026-12-09: `self-play` written. The 10,000-game trace
+was stopped after 553 games (`traces/selfplay-1.txt`,
+not committed) to make the evaluation weights belong to
+each player (`evals/original.toml` holds the current
+ones). `tune --traces` fits the first 5-piece position of
+each game. In the 553 games, 254 reach 5 pieces. Their
+game results match their table values in 184; the other
+70 are all table wins or losses drawn by the move-40
+rule, as they should be.

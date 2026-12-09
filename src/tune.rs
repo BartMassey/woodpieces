@@ -5,8 +5,10 @@
 
 //! Fit evaluator weights to game outcomes.
 //!
-//! For now this fits piece values to the endgame tables:
-//! `tune --tablebase DIR`. See `doc/eval/plan.md`.
+//! For now this fits piece values, either to the endgame
+//! tables (`tune --tablebase DIR`) or to positions from
+//! self-play games (`tune --traces FILE`). See
+//! `doc/eval/plan.md`.
 //!
 //! # The Model
 //!
@@ -32,16 +34,29 @@
 //! opponent has just blundered, and would make having the
 //! move look valuable for reasons that have nothing to do
 //! with material.
+//!
+//! # Fitting to Self-Play Games
+//!
+//! With `--traces FILE`, the observations are positions from
+//! the games in a `self-play` trace: from each game that
+//! gets there, the first position with exactly `--pieces`
+//! pieces on the board, kings included, labeled with the
+//! game's result for the side on move. Replaying the games
+//! also checks that every move is legal and that each game
+//! ends as recorded. If `--tablebase DIR` is given as well,
+//! the same positions are fitted a second time, labeled with
+//! their table values, which ignore the move-40 rule.
 
 #[allow(unused_macros)]
 #[macro_use]
 pub mod game;
 pub use crate::game::*;
 
-use anyhow::Context;
+use anyhow::{Context, bail};
 use getopts::Options;
 
 use std::env;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::exit;
 use std::sync::Mutex;
@@ -300,15 +315,15 @@ fn fit_current(obs: &[Observation]) -> f64 {
     xent
 }
 
-/// Print a fit of the given tables under the given label.
-fn report_fit(label: &str, tables: &[&TableResults]) {
-    let obs = observations(tables);
+/// Print a fit of the given observations under the given
+/// label.
+fn report_fit(label: &str, obs: &[Observation]) {
     let npositions: f64 = obs.iter().map(|o| o.count).sum();
     // Hold out the ranks that never differ between the sides.
     let fixed: Vec<usize> = (1..NWEIGHTS)
         .filter(|&i| obs.iter().all(|o| o.x[i] == 0.0))
         .collect();
-    let (w, xent) = fit(&obs, &fixed);
+    let (w, xent) = fit(obs, &fixed);
     let pawn = w[1];
     print!("{:>11}  {:>13.0} ", label, npositions);
     for (i, &rank) in VALUED.iter().enumerate() {
@@ -324,7 +339,7 @@ fn report_fit(label: &str, tables: &[&TableResults]) {
         w[0] / pawn,
         pawn,
         xent,
-        fit_current(&obs),
+        fit_current(obs),
     );
 }
 
@@ -365,9 +380,205 @@ fn report_head_to_head(tables: &[TableResults]) {
     }
 }
 
+/// One game from a `self-play` trace.
+struct TraceGame {
+    /// The winner, or `None` for a draw.
+    winner: Option<Color>,
+    /// The moves, as written.
+    moves: Vec<String>,
+}
+
+/// Read the games of a `self-play` trace.
+fn read_trace(path: &Path) -> anyhow::Result<Vec<TraceGame>> {
+    let text = fs::read_to_string(path)
+        .with_context(|| format!("could not read trace {}", path.display()))?;
+    let mut games = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let winner = match words.first() {
+            Some(&"W") => Some(White),
+            Some(&"B") => Some(Black),
+            Some(&"D") => None,
+            _ => bail!("{}: line {}: bad result", path.display(), i + 1),
+        };
+        if words.len() < 3 {
+            bail!("{}: line {}: missing times", path.display(), i + 1);
+        }
+        let moves = words[3..].iter().map(|m| m.to_string()).collect();
+        games.push(TraceGame { winner, moves });
+    }
+    Ok(games)
+}
+
+/// A position taken from a game, with the game's score for
+/// the side on move.
+struct GamePosition {
+    board: Board,
+    on_move: Color,
+    score: f64,
+}
+
+impl GamePosition {
+    /// The position's features: 1 for having the move, then
+    /// the side on move's surplus of each valued rank.
+    fn features(&self) -> [f64; NWEIGHTS] {
+        let material = Material::of(&self.board);
+        let mut x = [0.0; NWEIGHTS];
+        x[0] = 1.0;
+        for (i, &rank) in VALUED.iter().enumerate() {
+            let count = |color| material.count(Piece { color, rank }) as f64;
+            x[i + 1] = count(self.on_move) - count(self.on_move.opponent());
+        }
+        x
+    }
+}
+
+/// Replay `game`, checking that its moves are legal and that
+/// it ends as recorded, and return its first position with
+/// exactly `npieces` pieces before a move, if any.
+fn replay(game: &TraceGame, npieces: usize) -> anyhow::Result<Option<GamePosition>> {
+    let mut posn = Posn::initial();
+    let mut found = None;
+    // Once a move has ended the game, its result: the
+    // winner, or `None` for a draw.
+    let mut ended: Option<Option<Color>> = None;
+    for (ply, text) in game.moves.iter().enumerate() {
+        if ended.is_some() {
+            bail!("moves after the end of the game");
+        }
+        if found.is_none() && posn.npieces == npieces {
+            let score = match game.winner {
+                None => 0.5,
+                Some(color) if color == posn.on_move => 1.0,
+                Some(_) => 0.0,
+            };
+            found = Some(GamePosition {
+                board: posn.board.clone(),
+                on_move: posn.on_move,
+                score,
+            });
+        }
+        let side = posn.on_move;
+        let Some(m) = posn.movegen().into_iter().find(|m| m.to_string() == *text) else {
+            bail!("illegal move {} at ply {}", text, ply + 1);
+        };
+        match posn.make_move(&m).0 {
+            None => (),
+            Some(KingCapture) => ended = Some(Some(side)),
+            Some(MoveLimit) => ended = Some(None),
+        }
+    }
+    // A game no move ended must have ended with the side on
+    // move having no legal move, which loses.
+    let winner = match ended {
+        Some(winner) => winner,
+        None if posn.movegen().is_empty() => Some(posn.on_move.opponent()),
+        None => bail!("game stops before its end"),
+    };
+    if winner != game.winner {
+        bail!("recorded result does not match the moves");
+    }
+    Ok(found)
+}
+
+/// Fit piece values to the positions with `npieces` pieces
+/// in the games of a trace, and again to their table values
+/// if `tablebase` is given.
+fn run_traces(path: &Path, npieces: usize, tablebase: Option<&Path>) -> anyhow::Result<()> {
+    let games = read_trace(path)?;
+    let mut positions = Vec::new();
+    for (i, game) in games.iter().enumerate() {
+        let position =
+            replay(game, npieces).with_context(|| format!("{}: game {}", path.display(), i + 1))?;
+        positions.extend(position);
+    }
+    let count = |winner| games.iter().filter(|g| g.winner == winner).count();
+    println!(
+        "{} games (W {}, B {}, D {}); {} reach {} pieces",
+        games.len(),
+        count(Some(White)),
+        count(Some(Black)),
+        count(None),
+        positions.len(),
+        npieces,
+    );
+    if positions.is_empty() {
+        return Ok(());
+    }
+    let observe = |score: &dyn Fn(&GamePosition) -> f64| -> Vec<Observation> {
+        positions
+            .iter()
+            .map(|p| Observation {
+                x: p.features(),
+                score: score(p),
+                count: 1.0,
+            })
+            .collect()
+    };
+    let mean = |obs: &[Observation]| obs.iter().map(|o| o.score).sum::<f64>() / obs.len() as f64;
+    println!();
+    println!("Piece values in pawns, from the first {npieces}-piece position of each game:");
+    let by_game = observe(&|p| p.score);
+    report_fit("game result", &by_game);
+    if let Some(dir) = tablebase {
+        let mut tables = DiskTablebase::open(dir, 1 << 16)
+            .with_context(|| format!("could not open endgame tables in {}", dir.display()))?;
+        let mut table_scores = Vec::new();
+        for p in &positions {
+            let score = match tables.value(&p.board, p.on_move)? {
+                Some(Win(_)) => 1.0,
+                Some(Draw) => 0.5,
+                Some(Loss(_)) => 0.0,
+                Some(v) => bail!("table gave {}", v),
+                None => bail!("no table for {}", Material::of(&p.board)),
+            };
+            table_scores.push(score);
+        }
+        let by_table: Vec<Observation> = by_game
+            .iter()
+            .zip(&table_scores)
+            .map(|(o, &score)| Observation { score, ..*o })
+            .collect();
+        report_fit("table value", &by_table);
+        let agree = by_game
+            .iter()
+            .zip(&by_table)
+            .filter(|(g, t)| g.score == t.score)
+            .count();
+        // Count the disagreements by kind: the move-40 rule can
+        // only turn a table win or loss into a drawn game.
+        let mut kinds = [[0usize; 3]; 3];
+        for (g, t) in by_game.iter().zip(&by_table) {
+            kinds[(t.score * 2.0) as usize][(g.score * 2.0) as usize] += 1;
+        }
+        println!(
+            "{:>11}  mean score {:.3} by game, {:.3} by table; \
+             game result matches table value in {} of {}",
+            "",
+            mean(&by_game),
+            mean(&by_table),
+            agree,
+            positions.len(),
+        );
+        println!(
+            "{:>11}  table win, game draw {}; table loss, game draw {}; \
+             table draw, game decided {}; win and loss swapped {}",
+            "",
+            kinds[2][1],
+            kinds[0][1],
+            kinds[1][0] + kinds[1][2],
+            kinds[2][0] + kinds[0][2],
+        );
+    } else {
+        println!("{:>11}  mean score {:.3}", "", mean(&by_game));
+    }
+    report_current();
+    Ok(())
+}
+
 /// Report bad usage and exit.
 fn usage(opts: &Options) -> ! {
-    let brief = "tune: usage: tune --tablebase DIR";
+    let brief = "tune: usage: tune --tablebase DIR | --traces FILE [options]";
     eprint!("{}", opts.usage(brief));
     exit(1);
 }
@@ -379,8 +590,21 @@ fn run() -> anyhow::Result<()> {
     opts.optopt(
         "",
         "tablebase",
-        "fit piece values to the endgame tables in DIR",
+        "fit piece values to the endgame tables in DIR, \
+         or with --traces, label positions from them too",
         "DIR",
+    );
+    opts.optopt(
+        "",
+        "traces",
+        "fit piece values to positions from a self-play trace",
+        "FILE",
+    );
+    opts.optopt(
+        "",
+        "pieces",
+        "with --traces, fit positions with N pieces (default 5)",
+        "N",
     );
     let matches = match opts.parse(&args[1..]) {
         Ok(m) => m,
@@ -389,7 +613,16 @@ fn run() -> anyhow::Result<()> {
             usage(&opts);
         }
     };
-    let Some(dir) = matches.opt_str("tablebase").map(PathBuf::from) else {
+    let tablebase = matches.opt_str("tablebase").map(PathBuf::from);
+    if let Some(trace) = matches.opt_str("traces").map(PathBuf::from) {
+        let npieces = match matches.opt_str("pieces").map(|s| s.parse()) {
+            None => 5,
+            Some(Ok(n)) => n,
+            Some(Err(_)) => usage(&opts),
+        };
+        return run_traces(&trace, npieces, tablebase.as_deref());
+    }
+    let Some(dir) = tablebase else {
         usage(&opts);
     };
 
@@ -413,17 +646,22 @@ fn run() -> anyhow::Result<()> {
             .filter(|t| t.material.total() == npieces)
             .collect();
         if !some.is_empty() {
-            report_fit(&format!("{} pieces", npieces), &some);
+            report_fit(&format!("{} pieces", npieces), &observations(&some));
         }
     }
-    report_fit("all", &all);
+    report_fit("all", &observations(&all));
+    report_current();
+    report_head_to_head(&tables);
+    Ok(())
+}
+
+/// Print the current piece values, lined up with the fits.
+fn report_current() {
     print!("{:>11}  {:>13} ", "current", "");
     for (i, &rank) in VALUED.iter().enumerate() {
         print!(" {} {:5.2}", Piece { color: Black, rank }, CURRENT[i]);
     }
     println!();
-    report_head_to_head(&tables);
-    Ok(())
 }
 
 fn main() {
