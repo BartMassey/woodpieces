@@ -237,14 +237,19 @@ impl NegamaxPlayer {
         if (unsafe { SHUFFLE_TOP } && top_level) || (unsafe { SHUFFLE_MOVES } && self.ab) {
             fastrand::shuffle(&mut moves);
         };
-        // Order ttable moves first by decreasing score.
+        // Order moves with ttable entries first, best for us
+        // first. An entry holds the child's value for the
+        // opponent, on move there, so a move's value for us
+        // is its negation. Moves without entries go last.
         if let Some(ref ttable) = self.ttable
             && depth >= 2
         {
             let mut move_values = Vec::with_capacity(moves.len());
             for ref m in moves {
                 let (_, undo) = posn.make_move(m);
-                let ttval = ttable.lookup(posn, beta, depth, true);
+                let ttval = ttable
+                    .lookup(posn, beta, depth, true)
+                    .map(|v| v.negate());
                 posn.unmake_move(m, &undo);
                 move_values.push((ttval, *m))
             }
