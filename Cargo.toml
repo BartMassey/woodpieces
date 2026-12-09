@@ -31,5 +31,9 @@ path = "src/endgame.rs"
 name = "self-play"
 path = "src/selfplay.rs"
 
+[[bin]]
+name = "tune"
+path = "src/tune.rs"
+
 [profile.release]
 debug = true

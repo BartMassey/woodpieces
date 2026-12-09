@@ -465,7 +465,7 @@ impl Table {
     }
 
     /// Every position's index and value.
-    fn values(&self) -> impl Iterator<Item = (usize, PosnValue)> + '_ {
+    pub fn values(&self) -> impl Iterator<Item = (usize, PosnValue)> + '_ {
         (0..self.codes.len()).map(|i| (i, self.value_at(i)))
     }
 
@@ -791,7 +791,7 @@ impl Tablebase {
 
     /// Load the table for the given material from the
     /// table file at `path`.
-    fn load(material: Material, path: &Path) -> Result<Table, TableFileError> {
+    pub fn load(material: Material, path: &Path) -> Result<Table, TableFileError> {
         let start_time = Instant::now();
         let contents = fs::read(path)?;
         let index = TableIndex::new(material);

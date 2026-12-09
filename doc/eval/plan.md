@@ -1,0 +1,108 @@
+# Evaluator Plan
+Bart Massey and Claude, 2026-12-09
+
+The position evaluator, `Board::value()`, is pure material,
+with hand-picked piece values: pawn 1, knight 1.5, bishop
+3, rook 4, queen 6. It has no positional terms at all. So
+in the opening, where nothing can be won within the search
+horizon, nearly every move gets exactly the same score. The
+opening book (`../opening-book.md`) waits on a better
+evaluator: a book built on this one would hold little more
+than short tactics and random tie-breaking.
+
+## Approach
+
+An evaluator is features times weights. The features can be
+hand-written, as in old-school engines (material, center
+control, attacks, x-ray attacks), or come almost directly
+from the board representation (piece-square tables and up).
+Either way the weights should be fitted to game outcomes
+rather than chosen by intuition, and every change should be
+measured by playing games. So the plan builds those tools
+first and uses them on the simplest features: the piece
+values themselves.
+
+* **Fit weights to outcomes.** Model the expected score of
+  a position for the side on move, counting a draw as half
+  a win, as the logistic function of its evaluation, and
+  choose weights to fit the outcomes of many labeled
+  positions. This is Texel tuning. It works the same for
+  any linear evaluator.
+
+* **Measure by matches.** A fitted evaluator is only better
+  if it wins more games. Matches play both colors from
+  varied starting positions, at fixed depth (judgment) and
+  at fixed time (judgment plus speed), with enough games to
+  tell a real difference from noise.
+
+* **No IMCS games.** Game logs from the Internet MiniChess
+  Server exist, but the play is too uneven to learn from.
+
+## Steps
+
+1. **Piece values from the endgame tables.** The tables give
+   the exact result of every position with up to 5 pieces,
+   with no dependence on any evaluator. Fit piece values to
+   them by logistic regression on the difference in piece
+   counts, with an intercept for having the move. Fit each
+   number of pieces separately too, to see how the values
+   shift as material comes off.
+
+   This is a first, exact look, not the answer: endgame
+   values are not middlegame values. Pawns in particular
+   gain value as the board empties, and with only four
+   ranks to go, a pawn is never far from promoting.
+
+2. **Self-play data.** Generate games with the engine at
+   modest depth, with randomized early moves for variety,
+   and label every position with its game's result. Fit
+   piece values to these, perhaps as two sets, middlegame
+   and endgame, blended by the material left on the board.
+
+3. **Matches.** A match runner that plays two players
+   against each other, alternating colors, from a varied
+   set of starting positions, and reports the score with
+   its statistical uncertainty.
+
+4. **Better features.** With fitting and matches in place,
+   try richer features: hand-written ones such as center
+   control, attacks and x-ray attacks, or free ones such as
+   piece-square tables. Keep whatever wins matches.
+   Features that change by a fixed amount for each move,
+   like piece-square tables, keep the engine's incremental
+   evaluation cheap.
+
+5. **Opening book.** Resume the opening book plan with the
+   new evaluator.
+
+## Status
+
+2026-12-09: step 1 is done: `tune --tablebase DIR` fits
+piece values to the endgame tables. Every table position
+has a single material, so each table adds just its counts
+of wins, draws and losses for White on move. Positions
+where White can capture the king at once are left out:
+they come only from a blunder, and are 45% of all table
+positions. In pawns:
+
+| pieces | knight | bishop | rook | queen | move |
+|--------|--------|--------|------|-------|------|
+| 3      | 1.33   | 1.42   | 1.41 | 1.41  | 0.48 |
+| 4      | 1.37   | 1.49   | 1.61 | 2.19  | 0.37 |
+| 5      | 1.54   | 1.83   | 2.15 | 3.54  | 0.92 |
+| now    | 1.5    | 3      | 4    | 6     | -    |
+
+The fitted values predict the results better than the
+current ones, even when those are scaled and given a value
+for the move: 0.370 against 0.405 bits per position, over
+all tables. With one piece each, averaged over who has the
+move, a knight scores 0.66 against a pawn, so a knight is
+worth more than a pawn in these endgames.
+
+Two cautions. Table positions are every legal placement,
+not positions from play, so pieces are often hanging; that
+pulls values together and makes the move worth a lot. And
+when either of two pieces wins outright, the results cannot
+say which is worth more, so the values bunch up when there
+are few pieces. The 5-piece tables, with the most balanced
+material, say the most. Step 2 is next.
