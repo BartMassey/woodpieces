@@ -315,7 +315,8 @@ fn run() -> anyhow::Result<()> {
     opts.optopt(
         "",
         "ttable",
-        "use transposition table of size 2**SIZE",
+        "use a transposition table of 2**SIZE entries, 40 bytes each \
+         (default 22; 0 for none)",
         "SIZE",
     );
     opts.optflag("", "genmoves", "generate moves for position and exit");

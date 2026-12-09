@@ -28,11 +28,13 @@ use crate::eval::*;
 use crate::moves::*;
 use crate::posn::*;
 
-/// Default ttable size: see `TTable::new()` for details.
+/// Base-2 logarithm of the number of ttable entries, or 0
+/// for no ttable. An entry takes 40 bytes, so the default
+/// of 22 gives each searching player a 160 MiB table.
 /// XXX Cannot be bigger than 2**31 (2 billion entries)
 /// because Rust doesn't allow indexing a `Vector` with
 /// `u64` and 2**32 does not fit in a `u32`.
-pub static mut TTABLE_LG_SIZE: u32 = 0;
+pub static mut TTABLE_LG_SIZE: u32 = 22;
 
 /// What a stored value says about the true value of its
 /// position, searched to the stored depth.
@@ -70,7 +72,7 @@ pub struct TTable {
 }
 
 impl TTable {
-    /// Create a new ttable of default size.
+    /// Create a new ttable with `2**TTABLE_LG_SIZE` entries.
     pub fn empty() -> TTable {
         let size = 1 << unsafe { TTABLE_LG_SIZE };
         let mut contents = Vec::with_capacity(size);
@@ -78,6 +80,8 @@ impl TTable {
         TTable { contents }
     }
 
+    /// Create a new ttable as by `empty()`, unless
+    /// `TTABLE_LG_SIZE` is 0.
     pub fn boxed() -> Option<Box<TTable>> {
         if unsafe { TTABLE_LG_SIZE } > 0 {
             Some(Box::new(TTable::empty()))
