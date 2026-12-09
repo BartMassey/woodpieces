@@ -46,6 +46,12 @@ impl IDPlayer {
             negamax_player: player,
         }
     }
+
+    /// Consult the given endgame tables during search.
+    pub fn with_tablebase(mut self, tablebase: Option<SharedTablebase>) -> Self {
+        self.negamax_player = self.negamax_player.with_tablebase(tablebase);
+        self
+    }
 }
 
 impl Player for IDPlayer {

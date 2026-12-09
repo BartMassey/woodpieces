@@ -16,9 +16,14 @@ pub use crate::game::*;
 use anyhow::{Context, anyhow};
 use getopts::{Matches, Options};
 
+use std::cell::RefCell;
 use std::env;
 use std::fs::File;
 use std::process::exit;
+use std::rc::Rc;
+
+/// Number of endgame table values to cache.
+const TABLEBASE_CACHE_ENTRIES: usize = 1 << 20;
 
 /// Play a game, displaying progress. Return the game
 /// result.
@@ -83,9 +88,17 @@ fn play_game(
     }
 }
 
-/// Construct a player for the given color with the given description.
+/// Construct a player for the given color with the given
+/// description. Searching players consult the endgame
+/// tables, if given.
 /// XXX If the analyzer, adjust the depth.
-fn get_player(name: &str, color: Color, analyze: bool) -> Option<Box<dyn Player>> {
+fn get_player(
+    name: &str,
+    color: Color,
+    analyze: bool,
+    tablebase: Option<&SharedTablebase>,
+) -> Option<Box<dyn Player>> {
+    let tablebase = tablebase.cloned();
     let desc: Vec<&str> = name.split(':').collect();
     let get_depth = || {
         if desc.len() != 2 {
@@ -130,7 +143,8 @@ fn get_player(name: &str, color: Color, analyze: bool) -> Option<Box<dyn Player>
             if let Some(depth) = get_depth() {
                 let ab = desc[0] == "ab";
                 let tt = TTable::boxed();
-                Some(Box::new(NegamaxPlayer::new(depth, ab, color, tt)))
+                let player = NegamaxPlayer::new(depth, ab, color, tt);
+                Some(Box::new(player.with_tablebase(tablebase)))
             } else {
                 None
             }
@@ -144,7 +158,8 @@ fn get_player(name: &str, color: Color, analyze: bool) -> Option<Box<dyn Player>
                 Err(_) => return None,
             };
             let tt = TTable::boxed();
-            Some(Box::new(IDPlayer::new(Some(time), true, color, tt)))
+            let player = IDPlayer::new(Some(time), true, color, tt);
+            Some(Box::new(player.with_tablebase(tablebase)))
         }
         "offer" => {
             if desc.len() < 2 {
@@ -186,7 +201,12 @@ fn get_player(name: &str, color: Color, analyze: bool) -> Option<Box<dyn Player>
 
 /// Dig the given color's player type out of the arguments
 /// and construct the player.
-fn select_player(opts: &Options, args: &Matches, color_arg: &str) -> Box<dyn Player> {
+fn select_player(
+    opts: &Options,
+    args: &Matches,
+    color_arg: &str,
+    tablebase: Option<&SharedTablebase>,
+) -> Box<dyn Player> {
     let color = match color_arg {
         "white" => White,
         "black" => Black,
@@ -196,16 +216,21 @@ fn select_player(opts: &Options, args: &Matches, color_arg: &str) -> Box<dyn Pla
         Some(s) => s,
         None => usage(opts),
     };
-    match get_player(&name, color, false) {
+    match get_player(&name, color, false, tablebase) {
         Some(p) => p,
         None => usage(opts),
     }
 }
 
 /// Run a game and display the game result.
-fn run_game(posn: &mut Posn, opts: &Options, args: &Matches) -> anyhow::Result<()> {
-    let mut white = select_player(opts, args, "white");
-    let mut black = select_player(opts, args, "black");
+fn run_game(
+    posn: &mut Posn,
+    opts: &Options,
+    args: &Matches,
+    tablebase: Option<&SharedTablebase>,
+) -> anyhow::Result<()> {
+    let mut white = select_player(opts, args, "white", tablebase);
+    let mut black = select_player(opts, args, "black", tablebase);
     let result = play_game(posn, &mut white, &mut black)?;
     match result {
         Some(color) => displayln!("{} wins", color),
@@ -223,8 +248,13 @@ fn run_genmoves(posn: &mut Posn) {
     }
 }
 
-fn run_analyze(posn: &mut Posn, opts: &Options, player_str: &str) {
-    let mut player = match get_player(player_str, posn.on_move.opponent(), true) {
+fn run_analyze(
+    posn: &mut Posn,
+    opts: &Options,
+    player_str: &str,
+    tablebase: Option<&SharedTablebase>,
+) {
+    let mut player = match get_player(player_str, posn.on_move.opponent(), true, tablebase) {
         Some(p) => p,
         None => usage(opts),
     };
@@ -298,6 +328,12 @@ fn run() -> anyhow::Result<()> {
         "do not shuffle moves to be returned in negamax",
     );
     opts.optflag("", "no-hash", "do not maintain hash (turns off ttable)");
+    opts.optopt(
+        "",
+        "tablebase",
+        "consult the endgame table files in DIR",
+        "DIR",
+    );
     let matches = match opts.parse(&args[1..]) {
         Ok(m) => m,
         Err(f) => {
@@ -347,6 +383,16 @@ fn run() -> anyhow::Result<()> {
         unsafe { USE_HASH = false };
     };
 
+    // Open the endgame tables if asked for.
+    let tablebase = match matches.opt_str("tablebase") {
+        Some(dir) => {
+            let tablebase = DiskTablebase::open(&dir, TABLEBASE_CACHE_ENTRIES)
+                .with_context(|| format!("could not open endgame tables in {}", dir))?;
+            Some(Rc::new(RefCell::new(tablebase)))
+        }
+        None => None,
+    };
+
     // Get initial position.
     let mut posn = if let Some(posn_file) = matches.opt_str("posn") {
         let mut f = File::open(posn_file).context("could not open position file")?;
@@ -358,7 +404,7 @@ fn run() -> anyhow::Result<()> {
     // Analyze a position.
     if let Some(player_str) = matches.opt_str("analyze") {
         unsafe { DISPLAY_GAME = false };
-        run_analyze(&mut posn, &opts, &player_str);
+        run_analyze(&mut posn, &opts, &player_str, tablebase.as_ref());
         return Ok(());
     }
 
@@ -369,7 +415,7 @@ fn run() -> anyhow::Result<()> {
     };
 
     // Play a game.
-    run_game(&mut posn, &opts, &matches)
+    run_game(&mut posn, &opts, &matches, tablebase.as_ref())
 }
 
 fn main() {

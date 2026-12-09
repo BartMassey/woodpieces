@@ -44,7 +44,7 @@ mod index;
 mod probe;
 
 pub use index::TableIndex;
-pub use probe::DiskTablebase;
+pub use probe::{DiskTablebase, in_game, plies_left};
 
 use std::collections::HashMap;
 use std::fmt;
@@ -325,6 +325,8 @@ pub enum TableFileError {
     ErrTableLength(usize, usize),
     #[error("bad value byte {0} in table file")]
     ErrTableValue(u8),
+    #[error("table file name {0} does not name a material")]
+    ErrTableName(String),
 }
 pub use TableFileError::*;
 
@@ -1007,7 +1009,8 @@ mod tests {
         // table in memory. The cache is small so that it
         // evicts, and every position is looked up twice so
         // that some come from the cache.
-        let mut disk = DiskTablebase::new(&dir, 100);
+        let mut disk = DiskTablebase::open(&dir, 100).unwrap();
+        assert_eq!((disk.ntables(), disk.max_pieces()), (3, 3));
         let table = saved.table(m).unwrap();
         for _ in 0..2 {
             for i in 0..table.npositions() {

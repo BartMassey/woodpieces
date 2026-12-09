@@ -587,6 +587,9 @@ impl Posn {
         };
         // We're changing sides, so negate.
         self.posn_value = adj_v.negate();
+        if putback.dest != Empty {
+            self.npieces -= 1;
+        }
         // Flip the color and update the move number.
         match self.on_move {
             White => {
@@ -602,6 +605,10 @@ impl Posn {
             if self.posn_value != val {
                 panic!("value {} eval {}\n{}", self.posn_value, val, self);
             };
+            let npieces = Posn::new(self.on_move, self.move_num, &self.board).npieces;
+            if self.npieces != npieces {
+                panic!("pieces {} counted {}\n{}", self.npieces, npieces, self);
+            };
         };
         (putback.value, undo)
     }
@@ -614,6 +621,9 @@ impl Posn {
         // Repair the position value.
         self.posn_value = putback.value;
         self.hash = putback.hash;
+        if putback.dest != Empty {
+            self.npieces += 1;
+        }
         // Flip the side back and undo the move number
         // update.
         match self.on_move {

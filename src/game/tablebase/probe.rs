@@ -13,11 +13,10 @@
 //! results are kept in a least-recently-used cache.
 
 use std::collections::HashMap;
-use std::collections::hash_map::Entry;
-use std::fs::File;
-use std::io::{self, Read, Seek, SeekFrom};
+use std::fs::{self, File};
+use std::io::{Read, Seek, SeekFrom};
 use std::num::NonZeroUsize;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use lru::LruCache;
 
@@ -34,14 +33,9 @@ struct TableFile {
 
 impl TableFile {
     /// Open the table file for the given material at
-    /// `path`, checking its header and length. Returns
-    /// `None` if there is no such file.
-    fn open(material: Material, path: &Path) -> Result<Option<TableFile>, TableFileError> {
-        let mut file = match File::open(path) {
-            Ok(file) => file,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e.into()),
-        };
+    /// `path`, checking its header and length.
+    fn open(material: Material, path: &Path) -> Result<TableFile, TableFileError> {
+        let mut file = File::open(path)?;
         let index = TableIndex::new(material);
         let npositions = index.npositions();
         let header = table_header(material, npositions);
@@ -63,11 +57,11 @@ impl TableFile {
         if nvalues != npositions {
             return Err(ErrTableLength(nvalues, npositions));
         }
-        Ok(Some(TableFile {
+        Ok(TableFile {
             file,
             index,
             offset: header.len() as u64,
-        }))
+        })
     }
 
     /// Read the value stored at the given index.
@@ -80,46 +74,72 @@ impl TableFile {
     }
 }
 
-/// Tables in a directory of table files, read as needed.
+/// The tables in a directory of table files, read as
+/// needed.
 pub struct DiskTablebase {
-    dir: PathBuf,
-    /// Table files opened so far, or `None` for materials
-    /// that have no table file.
-    files: HashMap<Material, Option<TableFile>>,
+    /// The open table files.
+    files: HashMap<Material, TableFile>,
+    /// The most pieces in any table.
+    max_pieces: usize,
     /// Recently looked-up values, keyed by material and
     /// position index.
     cache: LruCache<(Material, usize), PosnValue>,
 }
 
 impl DiskTablebase {
-    /// Use the table files in `dir`, caching up to
-    /// `cache_entries` recently looked-up values.
-    pub fn new(dir: impl Into<PathBuf>, cache_entries: usize) -> Self {
-        let capacity = NonZeroUsize::new(cache_entries).expect("tablebase cache must be nonempty");
-        DiskTablebase {
-            dir: dir.into(),
-            files: HashMap::new(),
-            cache: LruCache::new(capacity),
+    /// Open every table file in `dir`, checking each one's
+    /// header and length, and cache up to `cache_entries`
+    /// recently looked-up values. Files are named for their
+    /// material, such as `KQk.tb`.
+    pub fn open(dir: impl AsRef<Path>, cache_entries: usize) -> Result<Self, TableFileError> {
+        let mut files = HashMap::new();
+        let mut max_pieces = 0;
+        for entry in fs::read_dir(dir)? {
+            let path = entry?.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("tb") {
+                continue;
+            }
+            let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+            let material: Material = name
+                .parse()
+                .map_err(|_| ErrTableName(path.display().to_string()))?;
+            if table_file_name(material) != path.file_name().unwrap().to_string_lossy() {
+                return Err(ErrTableName(path.display().to_string()));
+            }
+            files.insert(material, TableFile::open(material, &path)?);
+            max_pieces = max_pieces.max(material.total());
         }
+        let capacity = NonZeroUsize::new(cache_entries).expect("tablebase cache must be nonempty");
+        Ok(DiskTablebase {
+            files,
+            max_pieces,
+            cache: LruCache::new(capacity),
+        })
+    }
+
+    /// Number of tables.
+    pub fn ntables(&self) -> usize {
+        self.files.len()
+    }
+
+    /// The most pieces in any table.
+    pub fn max_pieces(&self) -> usize {
+        self.max_pieces
     }
 
     /// Value of the given position for the side on move,
     /// ignoring the move-40 rule. Returns `None` if there
-    /// is no table file for the position's material.
+    /// is no table for the position's material.
     pub fn value(
         &mut self,
         board: &Board,
         on_move: Color,
     ) -> Result<Option<PosnValue>, TableFileError> {
+        if !has_at_most(board, self.max_pieces) {
+            return Ok(None);
+        }
         let material = Material::of(board);
-        let table = match self.files.entry(material) {
-            Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => {
-                let path = self.dir.join(table_file_name(material));
-                entry.insert(TableFile::open(material, &path)?)
-            }
-        };
-        let Some(table) = table else {
+        let Some(table) = self.files.get_mut(&material) else {
             return Ok(None);
         };
         let index = table.index.index(board, on_move);
@@ -129,5 +149,58 @@ impl DiskTablebase {
         let value = table.read(index)?;
         self.cache.put((material, index), value);
         Ok(Some(value))
+    }
+
+    /// Value of the given position in a game, for the side
+    /// on move, with the move-40 rule applied: a win or
+    /// loss counts only if the game lasts long enough for
+    /// it, and is otherwise a draw. Returns `None` if there
+    /// is no table for the position's material.
+    pub fn game_value(&mut self, posn: &Posn) -> Result<Option<PosnValue>, TableFileError> {
+        if posn.npieces > self.max_pieces {
+            return Ok(None);
+        }
+        let value = self.value(&posn.board, posn.on_move)?;
+        Ok(value.map(|v| in_game(v, plies_left(posn))))
+    }
+}
+
+/// Whether the board has no more than `max` pieces. This
+/// stops counting as soon as the answer is known, so it is
+/// quick for the crowded boards of most of a game.
+fn has_at_most(board: &Board, max: usize) -> bool {
+    let mut count = 0;
+    for row in &board.squares {
+        for square in row {
+            if *square != Empty {
+                count += 1;
+                if count > max {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+/// Number of plies left in the game, counting the one about
+/// to be played in the given position. The last ply is
+/// Black's move `GAME_LENGTH`.
+pub fn plies_left(posn: &Posn) -> usize {
+    (2 * GAME_LENGTH).saturating_sub(posn.ply())
+}
+
+/// The value of a table result in a game with `plies_left`
+/// plies left: a win or loss only if it comes within that
+/// many plies, and otherwise a draw.
+///
+/// This is exact. A side with a shortest forced win in `n`
+/// plies cannot force a win sooner, and can always avoid
+/// losing before then, so if the game ends first it is a
+/// draw.
+pub fn in_game(value: PosnValue, plies_left: usize) -> PosnValue {
+    match value {
+        Win(n) | Loss(n) if n > plies_left => Draw,
+        v => v,
     }
 }

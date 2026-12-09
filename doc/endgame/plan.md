@@ -148,8 +148,8 @@ longest losses without ever revising a solved value.
    `negamax`, through `DiskTablebase`, before the
    transposition table when the piece set has a table,
    applying the move-40 rule. With a table hit at the
-   root, play the best table move instantly. Put this
-   behind a Cargo feature.
+   root, play the best table move instantly. Turn this
+   on with a runtime option.
 
 9. **Coverage.** All 3- and 4-piece tables, then all
    5-piece tables. With pawns restricted to their 20
@@ -176,6 +176,24 @@ mixed-radix number; and the side on move is the low bit.
 The module documentation gives the details.
 
 ## Status
+
+2026-12-08: step 8 is done, as a runtime option rather
+than a Cargo feature. `woodpieces --tablebase DIR` opens
+every table file in `DIR` at startup, checking each, and
+the searching players share one `DiskTablebase`. Below the
+root, search returns the table value, with the move-40
+rule applied, for any position the tables cover. At the
+root, a won or lost position is played straight from the
+tables; a drawn one is searched as usual. `Posn` now keeps
+a piece count, so that positions too big for the tables
+are skipped at no cost: a full depth-7 game is 2.5% slower
+with the tables than without.
+
+Lengths are now capped. Results longer than 80 plies, a
+whole game, are all stored as `LONG` (81), which is always
+a draw in play. This keeps one byte per position, and solver bookkeeping at 4
+bytes per position, for the eventual 6-piece tables: 715
+tables, 270 billion positions, 270 GB.
 
 2026-12-07: steps 1–7 are done, and every table with up to
 5 pieces is built: 286 tables, 4.7 GB. With the dense
@@ -204,13 +222,12 @@ on step 6.
 Table files hold a text header line, `woodpieces tablebase
 <version> <material> <positions>`, then one byte per
 position in `TableIndex` order: 0 for a draw, `n` for
-`Win(n)`, `n+2` for `Loss(n)`. This is unambiguous
-because wins always take an odd number of plies and losses
-an even number, and it holds wins up to 255 plies and
-losses up to 252. The current format is version 3. Older
-files used a different order (version 1) or a code of
-`2n+1` and `2n+2`, which overflowed at 127 plies (version
-2); they are no longer read.
+`Win(n)`, and `0x80 + n` for `Loss(n)`, with `n` at most
+`LONG` (81). The current format is version 4. Older files
+are no longer read: version 1 used a different order,
+version 2 overflowed at 127 plies, and version 3 relied on
+wins taking an odd number of plies and losses an even
+number.
 
 The longest forced win with up to 4 pieces is 73 plies,
 in `KNkp` and `KPkn`: nearly a whole 80-ply game.

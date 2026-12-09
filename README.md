@@ -15,11 +15,27 @@ This is a work in progress.
 * Can do fixed-timer iterative deepening.
 * Has Transposition Tables with move ordering.
 * Chooses shortest-win longest-loss moves.
+* Uses endgame tables covering every position with up to
+  five pieces (`--tablebase DIR`).
 
 Still to do:
 
 * Opening Book
-* Endgame Database
+
+## Endgame Tables
+
+The `endgame` program builds endgame tables by retrograde
+analysis; see `doc/endgame/plan.md`. Give `woodpieces` the
+option `--tablebase tablebases` to have its searching
+players use them: they play won and lost endgames straight
+from the tables, and use exact table values inside search.
+
+The tables for up to five pieces take 4.7 GB, too much for
+the repository. To build them (several hours on one
+core):
+
+    cargo run --release --bin endgame -- \
+        --dir tablebases --all 5 --verify
 
 Will possibly be done:
 

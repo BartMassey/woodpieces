@@ -32,6 +32,8 @@ pub struct Posn {
     pub posn_value: PosnValue,
     /// Zobrist hash of position.
     pub hash: u64,
+    /// Number of pieces on the board, kings included.
+    pub npieces: usize,
 }
 
 impl fmt::Display for Posn {
@@ -77,6 +79,12 @@ impl Posn {
             board: (*board).clone(),
             posn_value: Draw,
             hash: 0,
+            npieces: board
+                .squares
+                .iter()
+                .flatten()
+                .filter(|&&s| s != Empty)
+                .count(),
         };
         posn.posn_value = posn.value();
         posn.hash = if unsafe { USE_HASH } {

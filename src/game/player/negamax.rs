@@ -12,9 +12,12 @@ use crate::eval::*;
 use crate::moves::*;
 use crate::player::*;
 use crate::posn::*;
+use crate::tablebase::*;
 use crate::ttable::*;
 
+use std::cell::RefCell;
 use std::cmp::*;
+use std::rc::Rc;
 use std::time::*;
 
 /// How many nodes to search before checking the timer again
@@ -30,6 +33,9 @@ pub static mut SHUFFLE_MOVES: bool = false;
 
 // If true, shuffle the top-level move list in negamax;
 pub static mut SHUFFLE_TOP: bool = true;
+
+/// Endgame tables that several players can share.
+pub type SharedTablebase = Rc<RefCell<DiskTablebase>>;
 
 /// Negamax player state.
 pub struct NegamaxPlayer {
@@ -48,6 +54,8 @@ pub struct NegamaxPlayer {
     pub search_timer: Option<(Instant, Duration)>,
     /// Transposition table if desired.
     pub ttable: Option<Box<TTable>>,
+    /// Endgame tables if desired.
+    pub tablebase: Option<SharedTablebase>,
 }
 
 /// Negamax returns a move at top-level and a position value
@@ -74,7 +82,58 @@ impl NegamaxPlayer {
             nodes_searched: 0,
             search_timer: None,
             ttable,
+            tablebase: None,
         }
+    }
+
+    /// Consult the given endgame tables during search.
+    pub fn with_tablebase(mut self, tablebase: Option<SharedTablebase>) -> Self {
+        self.tablebase = tablebase;
+        self
+    }
+
+    /// The value of the position in the endgame tables, if
+    /// they have it, with the move-40 rule applied.
+    fn table_value(&self, posn: &Posn) -> Option<PosnValue> {
+        let tablebase = self.tablebase.as_ref()?;
+        tablebase
+            .borrow_mut()
+            .game_value(posn)
+            .unwrap_or_else(|e| panic!("endgame table lookup failed: {}", e))
+    }
+
+    /// If the endgame tables show the position is won or
+    /// lost, return the best move by the tables and its
+    /// value: the shortest win, or the longest loss. Returns
+    /// `None` for a drawn position, a position with no
+    /// moves, or one the tables do not cover.
+    fn table_move(&self, posn: &mut Posn) -> Option<(Move, PosnValue)> {
+        self.tablebase.as_ref()?;
+        let mut best: Option<(Move, PosnValue)> = None;
+        for m in posn.movegen() {
+            let (posn_value, undo) = posn.make_move(&m);
+            let value = match posn_value {
+                // The game goes on. The move leads to the
+                // opponent's value for the new position, one
+                // ply further on.
+                Playing(_) => self.table_value(posn).map(|v| match v {
+                    Win(n) => Loss(n + 1),
+                    Loss(n) => Win(n + 1),
+                    v => v,
+                }),
+                // The move captures the king: a win on this
+                // ply.
+                Win(0) => Some(Win(1)),
+                // The move ends the game some other way.
+                v => Some(v),
+            };
+            posn.unmake_move(&m, &undo);
+            let value = value?;
+            if best.is_none_or(|(_, b)| value > b) {
+                best = Some((m, value));
+            }
+        }
+        best.filter(|(_, v)| matches!(v, Win(_) | Loss(_)))
     }
 
     /// Return the negamax value of the given position,
@@ -98,6 +157,17 @@ impl NegamaxPlayer {
         // The top level is "special".
         assert!(depth <= self.search_depth);
         let top_level = depth == self.search_depth;
+        // Endgame table lookup. Table values are exact, so
+        // they end the search wherever they are found. At
+        // the top level, a won or lost position is played
+        // straight from the tables.
+        if top_level {
+            if let Some((m, value)) = self.table_move(posn) {
+                return NegamaxMove(Some(m), value);
+            }
+        } else if let Some(value) = self.table_value(posn) {
+            return NegamaxValue(value);
+        }
         // TTable prune. Note that a top-level prune is
         // not useful, because there is no move there.
         if !top_level
@@ -121,6 +191,7 @@ impl NegamaxPlayer {
                 nodes_searched: 0,
                 search_timer: None,
                 ttable: None,
+                tablebase: None,
             };
             player.check_ab = false;
             player.search_timer = None;
@@ -271,5 +342,84 @@ impl Player for NegamaxPlayer {
             NegamaxValue(_) => panic!("failed to choose a move"),
             NegamaxTimeout => panic!("negamax_player unexpected timeout"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn move_40_rule() {
+        let mut posn = Posn::initial();
+        assert_eq!(plies_left(&posn), 2 * GAME_LENGTH);
+        posn.move_num = GAME_LENGTH;
+        posn.on_move = Black;
+        assert_eq!(plies_left(&posn), 1);
+        assert!(in_game(Win(5), 5) == Win(5));
+        assert!(in_game(Win(5), 4) == Draw);
+        assert!(in_game(Loss(6), 5) == Draw);
+        assert!(in_game(Loss(0), 0) == Loss(0));
+        assert!(in_game(Draw, 80) == Draw);
+    }
+
+    /// Players using the tables must win a won position in
+    /// exactly the number of plies the table gives, with
+    /// each side playing from the tables, and must give up
+    /// the tables at the root when the game is too short
+    /// for the win.
+    #[test]
+    fn players_follow_tables() {
+        let dir =
+            std::env::temp_dir().join(format!("woodpieces-negamax-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let krk: Material = "KRk".parse().unwrap();
+        let mut built = Tablebase::with_dir(&dir);
+        built.build(krk).unwrap();
+        let disk = DiskTablebase::open(&dir, 1000).unwrap();
+        let tablebase: SharedTablebase = Rc::new(RefCell::new(disk));
+
+        // Find a won position of middling length.
+        let start = place_all(krk)
+            .into_iter()
+            .find(|b| built.value(b, White) == Some(Win(15)))
+            .expect("no position won in 15");
+
+        let player = |color| {
+            NegamaxPlayer::new(1, true, color, None).with_tablebase(Some(tablebase.clone()))
+        };
+        let mut players = [player(White), player(Black)];
+        let mut posn = Posn::new(White, 1, &start);
+        let mut expected = Win(15);
+        let mut plies = 0;
+        loop {
+            let side = posn.on_move as usize;
+            let NextMove(m, Some(value)) = players[side].select_move(&mut posn) else {
+                panic!("no table move\n{}", posn);
+            };
+            assert!(value == expected, "{} != {}\n{}", value, expected, posn);
+            plies += 1;
+            let (result, _) = posn.make_move(&m);
+            if let Win(0) = result {
+                break;
+            }
+            expected = match expected {
+                Win(n) => Loss(n - 1),
+                Loss(n) => Win(n - 1),
+                v => v,
+            };
+        }
+        assert_eq!(plies, 15);
+        assert_eq!(posn.on_move, Black);
+
+        // Too near the end of the game for the win: the
+        // tables give no move at the root.
+        let mut late = Posn::new(White, GAME_LENGTH - 6, &start);
+        assert_eq!(plies_left(&late), 14);
+        assert!(players[0].table_move(&mut late).is_none());
+        let mut in_time = Posn::new(White, GAME_LENGTH - 7, &start);
+        assert!(players[0].table_move(&mut in_time).is_some());
+
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
