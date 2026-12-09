@@ -38,14 +38,24 @@
 //! # Fitting to Self-Play Games
 //!
 //! With `--traces FILE`, the observations are positions from
-//! the games in a `self-play` trace: from each game that
-//! gets there, the first position with exactly `--pieces`
-//! pieces on the board, kings included, labeled with the
-//! game's result for the side on move. Replaying the games
-//! also checks that every move is legal and that each game
-//! ends as recorded. If `--tablebase DIR` is given as well,
-//! the same positions are fitted a second time, labeled with
-//! their table values, which ignore the move-40 rule.
+//! the games in a `self-play` trace, labeled with the game's
+//! result for the side on move. From each game that gets
+//! there, `tune` takes the first position with `--pieces`
+//! pieces on the board, kings included. With `--quiet` it
+//! takes instead every quiet position with that many pieces,
+//! weighting each game's positions so that the game counts
+//! once. A position is quiet when the side on move has no
+//! capture or promotion, so that its material cannot change
+//! on this move. `--bootstrap N` refits to games resampled
+//! with replacement N times and reports the standard
+//! deviation of each value, as a measure of its uncertainty.
+//!
+//! Replaying the games also checks that every move is legal
+//! and that each game ends as recorded. If `--tablebase DIR`
+//! is given as well, and every chosen position has few
+//! enough pieces, the same positions are fitted a second
+//! time, labeled with their table values, which ignore the
+//! move-40 rule.
 
 #[allow(unused_macros)]
 #[macro_use]
@@ -416,6 +426,11 @@ struct GamePosition {
     board: Board,
     on_move: Color,
     score: f64,
+    /// Pieces on the board, kings included.
+    npieces: usize,
+    /// Whether the side on move has no capture or promotion:
+    /// see `is_quiet()`.
+    quiet: bool,
 }
 
 impl GamePosition {
@@ -433,12 +448,29 @@ impl GamePosition {
     }
 }
 
+/// A crude quiescence test: a position is quiet when the side
+/// on move has no move that captures or promotes, so that its
+/// material cannot change on this move. Its opponent may
+/// still have captures.
+fn is_quiet(posn: &Posn) -> bool {
+    let last_row = match posn.on_move {
+        White => NROWS - 1,
+        Black => 0,
+    };
+    posn.movegen().iter().all(|m| {
+        let ((rs, cs), (re, ce)) = m.coords();
+        let captures = posn.board.squares[re][ce] != Empty;
+        let promotes = posn.board.squares[rs][cs].rank() == Some(Pawn) && re == last_row;
+        !captures && !promotes
+    })
+}
+
 /// Replay `game`, checking that its moves are legal and that
-/// it ends as recorded, and return its first position with
-/// exactly `npieces` pieces before a move, if any.
-fn replay(game: &TraceGame, npieces: usize) -> anyhow::Result<Option<GamePosition>> {
+/// it ends as recorded, and return every position in it
+/// before a move.
+fn replay(game: &TraceGame) -> anyhow::Result<Vec<GamePosition>> {
     let mut posn = Posn::initial();
-    let mut found = None;
+    let mut positions = Vec::new();
     // Once a move has ended the game, its result: the
     // winner, or `None` for a draw.
     let mut ended: Option<Option<Color>> = None;
@@ -446,18 +478,18 @@ fn replay(game: &TraceGame, npieces: usize) -> anyhow::Result<Option<GamePositio
         if ended.is_some() {
             bail!("moves after the end of the game");
         }
-        if found.is_none() && posn.npieces == npieces {
-            let score = match game.winner {
-                None => 0.5,
-                Some(color) if color == posn.on_move => 1.0,
-                Some(_) => 0.0,
-            };
-            found = Some(GamePosition {
-                board: posn.board.clone(),
-                on_move: posn.on_move,
-                score,
-            });
-        }
+        let score = match game.winner {
+            None => 0.5,
+            Some(color) if color == posn.on_move => 1.0,
+            Some(_) => 0.0,
+        };
+        positions.push(GamePosition {
+            board: posn.board.clone(),
+            on_move: posn.on_move,
+            score,
+            npieces: posn.npieces,
+            quiet: is_quiet(&posn),
+        });
         let side = posn.on_move;
         let Some(m) = posn.movegen().into_iter().find(|m| m.to_string() == *text) else {
             bail!("illegal move {} at ply {}", text, ply + 1);
@@ -478,99 +510,239 @@ fn replay(game: &TraceGame, npieces: usize) -> anyhow::Result<Option<GamePositio
     if winner != game.winner {
         bail!("recorded result does not match the moves");
     }
-    Ok(found)
+    Ok(positions)
 }
 
-/// Fit piece values to the positions with `npieces` pieces
-/// in the games of a trace, and again to their table values
-/// if `tablebase` is given.
-fn run_traces(path: &Path, npieces: usize, tablebase: Option<&Path>) -> anyhow::Result<()> {
+/// Which positions of each game to fit.
+struct Selection {
+    /// Fewest and most pieces on the board, kings included.
+    pieces: (usize, usize),
+    /// If false, the first position in the piece range. If
+    /// true, every quiet position in the range, weighted so
+    /// that each game counts once.
+    quiet: bool,
+}
+
+impl Selection {
+    /// Parse `--pieces`: `N`, or `LO-HI`.
+    fn parse_pieces(s: &str) -> Option<(usize, usize)> {
+        match s.split_once('-') {
+            Some((lo, hi)) => Some((lo.parse().ok()?, hi.parse().ok()?)),
+            None => {
+                let n = s.parse().ok()?;
+                Some((n, n))
+            }
+        }
+    }
+
+    /// A description of the selection, for reports.
+    fn describe(&self) -> String {
+        let (lo, hi) = self.pieces;
+        let pieces = if lo == hi {
+            format!("{} pieces", lo)
+        } else {
+            format!("{} to {} pieces", lo, hi)
+        };
+        if self.quiet {
+            format!(
+                "every quiet position with {}, each game weighted once",
+                pieces
+            )
+        } else {
+            format!("the first position of each game with {}", pieces)
+        }
+    }
+
+    /// The chosen positions of one game, with their weights.
+    fn choose(&self, positions: Vec<GamePosition>) -> Vec<(GamePosition, f64)> {
+        let (lo, hi) = self.pieces;
+        let mut chosen: Vec<GamePosition> = positions
+            .into_iter()
+            .filter(|p| (lo..=hi).contains(&p.npieces) && (p.quiet || !self.quiet))
+            .collect();
+        if !self.quiet {
+            chosen.truncate(1);
+        }
+        let weight = 1.0 / chosen.len() as f64;
+        chosen.into_iter().map(|p| (p, weight)).collect()
+    }
+}
+
+/// Observations from chosen positions, scored by `score`.
+fn game_observations(
+    chosen: &[(GamePosition, f64)],
+    score: impl Fn(&GamePosition) -> f64,
+) -> Vec<Observation> {
+    chosen
+        .iter()
+        .map(|(p, weight)| Observation {
+            x: p.features(),
+            score: score(p),
+            count: *weight,
+        })
+        .collect()
+}
+
+/// Print the standard deviation of each fitted value, in
+/// pawns, over `rounds` fits to games resampled with
+/// replacement.
+fn report_bootstrap(per_game: &[Vec<Observation>], rounds: usize) {
+    let all: Vec<&Observation> = per_game.iter().flatten().collect();
+    let fixed: Vec<usize> = (1..NWEIGHTS)
+        .filter(|&i| all.iter().all(|o| o.x[i] == 0.0))
+        .collect();
+    let mut rng = fastrand::Rng::with_seed(0);
+    let mut samples: Vec<[f64; NWEIGHTS]> = Vec::with_capacity(rounds);
+    for _ in 0..rounds {
+        let mut obs = Vec::new();
+        for _ in 0..per_game.len() {
+            let game = &per_game[rng.usize(..per_game.len())];
+            obs.extend(game.iter().map(|o| Observation { ..*o }));
+        }
+        let (w, _) = fit(&obs, &fixed);
+        let mut pawns = [0.0; NWEIGHTS];
+        for i in 0..NWEIGHTS {
+            pawns[i] = w[i] / w[1];
+        }
+        samples.push(pawns);
+    }
+    let sd = |i: usize| {
+        let mean = samples.iter().map(|s| s[i]).sum::<f64>() / rounds as f64;
+        let var = samples.iter().map(|s| (s[i] - mean).powi(2)).sum::<f64>() / (rounds - 1) as f64;
+        var.sqrt()
+    };
+    print!("{:>11}  {:>13} ", format!("± sd ({})", rounds), "");
+    print!("       ");
+    for i in 2..NWEIGHTS {
+        if fixed.contains(&i) {
+            print!("        ");
+        } else {
+            print!(" ±{:5.2}", sd(i));
+        }
+    }
+    println!("      ±{:5.2}", sd(0));
+}
+
+/// Fit piece values to the chosen positions in the games of
+/// a trace, and again to their table values if `tablebase`
+/// is given and covers them all.
+fn run_traces(
+    path: &Path,
+    selection: &Selection,
+    tablebase: Option<&Path>,
+    bootstrap: usize,
+) -> anyhow::Result<()> {
     let games = read_trace(path)?;
-    let mut positions = Vec::new();
+    let mut chosen = Vec::new();
     for (i, game) in games.iter().enumerate() {
-        let position =
-            replay(game, npieces).with_context(|| format!("{}: game {}", path.display(), i + 1))?;
-        positions.extend(position);
+        let positions =
+            replay(game).with_context(|| format!("{}: game {}", path.display(), i + 1))?;
+        let some = selection.choose(positions);
+        if !some.is_empty() {
+            chosen.push(some);
+        }
     }
     let count = |winner| games.iter().filter(|g| g.winner == winner).count();
+    let npositions: usize = chosen.iter().map(Vec::len).sum();
     println!(
-        "{} games (W {}, B {}, D {}); {} reach {} pieces",
+        "{} games (W {}, B {}, D {}); {} positions chosen from {} games",
         games.len(),
         count(Some(White)),
         count(Some(Black)),
         count(None),
-        positions.len(),
-        npieces,
+        npositions,
+        chosen.len(),
     );
-    if positions.is_empty() {
+    if chosen.is_empty() {
         return Ok(());
     }
-    let observe = |score: &dyn Fn(&GamePosition) -> f64| -> Vec<Observation> {
-        positions
-            .iter()
-            .map(|p| Observation {
-                x: p.features(),
-                score: score(p),
-                count: 1.0,
-            })
-            .collect()
+    let per_game: Vec<Vec<Observation>> = chosen
+        .iter()
+        .map(|c| game_observations(c, |p| p.score))
+        .collect();
+    let by_game: Vec<Observation> = per_game
+        .iter()
+        .flatten()
+        .map(|o| Observation { ..*o })
+        .collect();
+    let mean = |obs: &[Observation]| {
+        let total: f64 = obs.iter().map(|o| o.count).sum();
+        obs.iter().map(|o| o.score * o.count).sum::<f64>() / total
     };
-    let mean = |obs: &[Observation]| obs.iter().map(|o| o.score).sum::<f64>() / obs.len() as f64;
     println!();
-    println!("Piece values in pawns, from the first {npieces}-piece position of each game:");
-    let by_game = observe(&|p| p.score);
+    println!("Piece values in pawns, from {}:", selection.describe());
     report_fit("game result", &by_game);
-    if let Some(dir) = tablebase {
-        let mut tables = DiskTablebase::open(dir, 1 << 16)
-            .with_context(|| format!("could not open endgame tables in {}", dir.display()))?;
-        let mut table_scores = Vec::new();
-        for p in &positions {
-            let score = match tables.value(&p.board, p.on_move)? {
-                Some(Win(_)) => 1.0,
-                Some(Draw) => 0.5,
-                Some(Loss(_)) => 0.0,
-                Some(v) => bail!("table gave {}", v),
-                None => bail!("no table for {}", Material::of(&p.board)),
-            };
-            table_scores.push(score);
+    if bootstrap > 1 {
+        report_bootstrap(&per_game, bootstrap);
+    }
+    let positions: Vec<&GamePosition> = chosen.iter().flatten().map(|(p, _)| p).collect();
+    let tables = match tablebase {
+        Some(dir) => Some(
+            DiskTablebase::open(dir, 1 << 16)
+                .with_context(|| format!("could not open endgame tables in {}", dir.display()))?,
+        ),
+        None => None,
+    };
+    match tables {
+        Some(tables) if positions.iter().any(|p| p.npieces > tables.max_pieces()) => {
+            println!(
+                "{:>11}  mean score {:.3}; no table fit: some positions have \
+                 more than {} pieces",
+                "",
+                mean(&by_game),
+                tables.max_pieces(),
+            );
         }
-        let by_table: Vec<Observation> = by_game
-            .iter()
-            .zip(&table_scores)
-            .map(|(o, &score)| Observation { score, ..*o })
-            .collect();
-        report_fit("table value", &by_table);
-        let agree = by_game
-            .iter()
-            .zip(&by_table)
-            .filter(|(g, t)| g.score == t.score)
-            .count();
-        // Count the disagreements by kind: the move-40 rule can
-        // only turn a table win or loss into a drawn game.
-        let mut kinds = [[0usize; 3]; 3];
-        for (g, t) in by_game.iter().zip(&by_table) {
-            kinds[(t.score * 2.0) as usize][(g.score * 2.0) as usize] += 1;
+        Some(mut tables) => {
+            let mut table_scores = Vec::new();
+            for p in &positions {
+                let score = match tables.value(&p.board, p.on_move)? {
+                    Some(Win(_)) => 1.0,
+                    Some(Draw) => 0.5,
+                    Some(Loss(_)) => 0.0,
+                    Some(v) => bail!("table gave {}", v),
+                    None => bail!("no table for {}", Material::of(&p.board)),
+                };
+                table_scores.push(score);
+            }
+            let by_table: Vec<Observation> = by_game
+                .iter()
+                .zip(&table_scores)
+                .map(|(o, &score)| Observation { score, ..*o })
+                .collect();
+            report_fit("table value", &by_table);
+            let agree = by_game
+                .iter()
+                .zip(&by_table)
+                .filter(|(g, t)| g.score == t.score)
+                .count();
+            // Count the disagreements by kind: the move-40 rule
+            // can only turn a table win or loss into a drawn
+            // game.
+            let mut kinds = [[0usize; 3]; 3];
+            for (g, t) in by_game.iter().zip(&by_table) {
+                kinds[(t.score * 2.0) as usize][(g.score * 2.0) as usize] += 1;
+            }
+            println!(
+                "{:>11}  mean score {:.3} by game, {:.3} by table; \
+                 game result matches table value in {} of {}",
+                "",
+                mean(&by_game),
+                mean(&by_table),
+                agree,
+                positions.len(),
+            );
+            println!(
+                "{:>11}  table win, game draw {}; table loss, game draw {}; \
+                 table draw, game decided {}; win and loss swapped {}",
+                "",
+                kinds[2][1],
+                kinds[0][1],
+                kinds[1][0] + kinds[1][2],
+                kinds[2][0] + kinds[0][2],
+            );
         }
-        println!(
-            "{:>11}  mean score {:.3} by game, {:.3} by table; \
-             game result matches table value in {} of {}",
-            "",
-            mean(&by_game),
-            mean(&by_table),
-            agree,
-            positions.len(),
-        );
-        println!(
-            "{:>11}  table win, game draw {}; table loss, game draw {}; \
-             table draw, game decided {}; win and loss swapped {}",
-            "",
-            kinds[2][1],
-            kinds[0][1],
-            kinds[1][0] + kinds[1][2],
-            kinds[2][0] + kinds[0][2],
-        );
-    } else {
-        println!("{:>11}  mean score {:.3}", "", mean(&by_game));
+        None => println!("{:>11}  mean score {:.3}", "", mean(&by_game)),
     }
     report_current();
     Ok(())
@@ -603,7 +775,21 @@ fn run() -> anyhow::Result<()> {
     opts.optopt(
         "",
         "pieces",
-        "with --traces, fit positions with N pieces (default 5)",
+        "with --traces, fit positions with N pieces, or LO to HI \
+         pieces, kings included (default 5)",
+        "N|LO-HI",
+    );
+    opts.optflag(
+        "",
+        "quiet",
+        "with --traces, fit every quiet position in the piece \
+         range, not just the first, each game weighted once",
+    );
+    opts.optopt(
+        "",
+        "bootstrap",
+        "with --traces, estimate the uncertainty of the fitted \
+         values from N fits to resampled games",
         "N",
     );
     let matches = match opts.parse(&args[1..]) {
@@ -615,12 +801,20 @@ fn run() -> anyhow::Result<()> {
     };
     let tablebase = matches.opt_str("tablebase").map(PathBuf::from);
     if let Some(trace) = matches.opt_str("traces").map(PathBuf::from) {
-        let npieces = match matches.opt_str("pieces").map(|s| s.parse()) {
-            None => 5,
+        let pieces = match matches.opt_str("pieces") {
+            None => (5, 5),
+            Some(s) => Selection::parse_pieces(&s).unwrap_or_else(|| usage(&opts)),
+        };
+        let selection = Selection {
+            pieces,
+            quiet: matches.opt_present("quiet"),
+        };
+        let bootstrap = match matches.opt_str("bootstrap").map(|s| s.parse()) {
+            None => 0,
             Some(Ok(n)) => n,
             Some(Err(_)) => usage(&opts),
         };
-        return run_traces(&trace, npieces, tablebase.as_deref());
+        return run_traces(&trace, &selection, tablebase.as_deref(), bootstrap);
     }
     let Some(dir) = tablebase else {
         usage(&opts);
