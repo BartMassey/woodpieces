@@ -75,13 +75,29 @@ values themselves.
    pieces, perhaps as two sets of values, middlegame and
    endgame, blended by the material left on the board.
 
-4. **Matches.** Each searching player owns its evaluation
-   weights, read from a TOML file (`woodpieces --eval`;
-   `self-play --white-eval`, `--black-eval`). A match mode
-   for `self-play` plays two sets of weights against each
-   other, alternating colors, from a varied set of
-   starting positions, and reports the score with its
-   statistical uncertainty.
+4. **Matches and tuning by play.** Each searching player
+   owns its evaluation weights, read from a TOML file
+   (`woodpieces --eval`). `self-play --schedule` plays a
+   list of games, each naming White's and Black's weights,
+   and records them in the trace.
+
+   Single games between nearly equal players say little:
+   resolving 20 Elo takes about 1,200 games, and playing
+   White is worth tens of Elo here, so every pairing plays
+   both colors. Results are analyzed by Bradley-Terry fits,
+   White's score modeled as the logistic function of a
+   White advantage plus the difference in strengths:
+   `tune --players` gives each weights file a strength.
+
+   Tuning follows Coulom's CLOP: strength is modeled as a
+   quadratic function of the piece values, fitted to every
+   game so far (`tune --clop`). Each step moves the center
+   to the values that maximize the predicted gain less one
+   standard error, so that it moves only as far as the
+   games justify, then samples players around it, each
+   playing a pair of games against the center
+   (`testing/clop.sh`). Every game also feeds the position
+   fits of steps 2 and 3.
 
 5. **Better features.** With fitting and matches in place,
    try richer features: hand-written ones such as center
@@ -158,3 +174,58 @@ capture, often mid-exchange, which likely inflates the
 value of the move (0.7 to 0.8 pawns); each fit rests on
 a few hundred positions; and the games were played by an
 engine using the current values.
+
+2026-12-09: Restricting the fit to quiet positions, where
+the side on move has no capture or promotion, brings the
+value of the move from 0.7 to about 0 pawns. Fitting every
+quiet position with 6 to 12 pieces in the 653 games, each
+game weighted once, gives `evals/fit-1.toml`: knight 2.73,
+bishop 3.31, rook 3.22, queen 6.98, with bootstrap
+standard deviations of 0.36, 0.44, 0.47 and 0.99. With
+`fit-1`, White's first move varies (6 different ones in
+100 games); Black still scores about 0.56.
+
+2026-12-09: A paired match of `fit-1` against the original
+weights, 200 pairs with colors swapped
+(`traces/match1/`), took 20 minutes at 1.5 seconds a
+move. `fit-1` scored 171 wins, 118 draws and 111 losses:
+0.575 ± 0.020, or +53 Elo (95% interval +24 to +81). The
+pair results were 0, ½, 1, 1½ and 2 points in 10, 43, 63,
+45 and 39 pairs. Playing White was worth -20 ± 18 Elo in
+this match: `fit-1` scored 0.55 as White and 0.60 as
+Black.
+
+2026-12-09: 25 steps of the CLOP-like search
+(`testing/clop.sh`, `traces/clop/`), 24 players of 2
+games each a step, 1,200 games in all, starting from
+`fit-1` with spreads of twice its bootstrap deviations.
+The center ended at knight 3.77, bishop 4.29, rook 4.92,
+queen 9.65 (`traces/clop/g024-center.toml`), estimated by
+the model at +57 ± 36 Elo over `fit-1`; the estimate is
+likely optimistic, since the same model chose where to
+sample. Every piece rose about 1.4 times against the
+pawn, and the model's peak lies at the edge of the
+searched box. With few games the quadratic model overfit
+and twice threw the center far away (steps 1 and 8, and
+again at 12); a trust region, limiting each move of the
+center to one spread, now prevents that. Over the run,
+playing White went from 0.46 to 0.49 to 0.49 in the
+three thirds; over all 1,600 games, -12 ± 9 Elo.
+
+2026-12-09: `tune --pawn-ranks` fits a value for each pawn
+rank, counted from the pawn's own side, against the flat
+pawn, on quiet positions of all 2,353 games:
+
+| pieces | pawn 2 | pawn 3 | pawn 4 | pawn 5 | gain, bits |
+|--------|--------|--------|--------|--------|------------|
+| 6–12   | 0.68   | 1.05   | 1.24   | 1.50   | 8.8 ± 2.9  |
+| 13–20  | 0.84   | 0.79   | 1.20   | 1.30   | 1.1 ± 1.1  |
+
+Advanced pawns are worth more, modestly; the rank-5 value
+is likely understated, since in a quiet position the side
+on move cannot promote. The flat piece values rise in the
+opening (13–20 pieces: knight 3.13, bishop 3.80, rook
+3.98, queen 8.65, against 2.65, 3.31, 3.27, 7.03 with 6–12
+pieces), the same direction as the tournament values:
+being a pawn down early costs little. A phase-dependent
+(tapered) evaluation may reconcile the two.

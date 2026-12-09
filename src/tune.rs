@@ -62,6 +62,11 @@
 pub mod game;
 pub use crate::game::*;
 
+#[path = "tune/features.rs"]
+mod features;
+#[path = "tune/tournament.rs"]
+mod tournament;
+
 use anyhow::{Context, bail};
 use getopts::Options;
 
@@ -394,6 +399,9 @@ fn report_head_to_head(tables: &[TableResults]) {
 struct TraceGame {
     /// The winner, or `None` for a draw.
     winner: Option<Color>,
+    /// The weights files of White's and Black's engines, if
+    /// recorded; otherwise the original weights.
+    evals: [Option<String>; 2],
     /// The moves, as written.
     moves: Vec<String>,
 }
@@ -414,8 +422,22 @@ fn read_trace(path: &Path) -> anyhow::Result<Vec<TraceGame>> {
         if words.len() < 3 {
             bail!("{}: line {}: missing times", path.display(), i + 1);
         }
-        let moves = words[3..].iter().map(|m| m.to_string()).collect();
-        games.push(TraceGame { winner, moves });
+        let mut evals = [None, None];
+        let mut moves = Vec::new();
+        for word in &words[3..] {
+            if let Some(path) = word.strip_prefix("white=") {
+                evals[0] = Some(path.to_string());
+            } else if let Some(path) = word.strip_prefix("black=") {
+                evals[1] = Some(path.to_string());
+            } else if !word.starts_with("game=") {
+                moves.push(word.to_string());
+            }
+        }
+        games.push(TraceGame {
+            winner,
+            evals,
+            moves,
+        });
     }
     Ok(games)
 }
@@ -626,22 +648,38 @@ fn report_bootstrap(per_game: &[Vec<Observation>], rounds: usize) {
 /// Fit piece values to the chosen positions in the games of
 /// a trace, and again to their table values if `tablebase`
 /// is given and covers them all.
+/// Read the games of the given traces, and choose positions
+/// from each: the games, and the chosen positions of each
+/// game that has any, with their weights.
+#[allow(clippy::type_complexity)]
+fn choose_positions(
+    paths: &[PathBuf],
+    selection: &Selection,
+) -> anyhow::Result<(Vec<TraceGame>, Vec<Vec<(GamePosition, f64)>>)> {
+    let mut games = Vec::new();
+    let mut chosen = Vec::new();
+    for path in paths {
+        let some_games = read_trace(path)?;
+        for (i, game) in some_games.iter().enumerate() {
+            let positions =
+                replay(game).with_context(|| format!("{}: game {}", path.display(), i + 1))?;
+            let some = selection.choose(positions);
+            if !some.is_empty() {
+                chosen.push(some);
+            }
+        }
+        games.extend(some_games);
+    }
+    Ok((games, chosen))
+}
+
 fn run_traces(
-    path: &Path,
+    paths: &[PathBuf],
     selection: &Selection,
     tablebase: Option<&Path>,
     bootstrap: usize,
 ) -> anyhow::Result<()> {
-    let games = read_trace(path)?;
-    let mut chosen = Vec::new();
-    for (i, game) in games.iter().enumerate() {
-        let positions =
-            replay(game).with_context(|| format!("{}: game {}", path.display(), i + 1))?;
-        let some = selection.choose(positions);
-        if !some.is_empty() {
-            chosen.push(some);
-        }
-    }
+    let (games, chosen) = choose_positions(paths, selection)?;
     let count = |winner| games.iter().filter(|g| g.winner == winner).count();
     let npositions: usize = chosen.iter().map(Vec::len).sum();
     println!(
@@ -766,11 +804,51 @@ fn run() -> anyhow::Result<()> {
          or with --traces, label positions from them too",
         "DIR",
     );
-    opts.optopt(
+    opts.optmulti(
         "",
         "traces",
-        "fit piece values to positions from a self-play trace",
+        "fit piece values to positions from a self-play trace; \
+         may be given more than once",
         "FILE",
+    );
+    opts.optflag(
+        "",
+        "pawn-ranks",
+        "with --traces, compare the fit with one pawn value to \
+         the fit with a value for each pawn rank",
+    );
+    opts.optflag(
+        "",
+        "players",
+        "with --traces, fit a strength to each weights file \
+         from the game results",
+    );
+    opts.optopt(
+        "",
+        "clop",
+        "take a step of the CLOP-like search of piece values, \
+         with players, schedules and traces in DIR",
+        "DIR",
+    );
+    opts.optopt(
+        "",
+        "center",
+        "with --clop, the starting knight, bishop, rook and \
+         queen values, in pawns",
+        "N,B,R,Q",
+    );
+    opts.optopt(
+        "",
+        "spread",
+        "with --clop, the standard deviations of the sampled \
+         values, in pawns",
+        "N,B,R,Q",
+    );
+    opts.optopt(
+        "",
+        "propose",
+        "with --clop, the number of players to sample (default 24)",
+        "N",
     );
     opts.optopt(
         "",
@@ -800,7 +878,37 @@ fn run() -> anyhow::Result<()> {
         }
     };
     let tablebase = matches.opt_str("tablebase").map(PathBuf::from);
-    if let Some(trace) = matches.opt_str("traces").map(PathBuf::from) {
+    let traces: Vec<PathBuf> = matches
+        .opt_strs("traces")
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
+    if let Some(dir) = matches.opt_str("clop") {
+        let four = |name: &str| -> [f64; 4] {
+            let Some(text) = matches.opt_str(name) else {
+                usage(&opts);
+            };
+            let values: Vec<f64> = text.split(',').filter_map(|v| v.parse().ok()).collect();
+            values.try_into().unwrap_or_else(|_| usage(&opts))
+        };
+        let propose = match matches.opt_str("propose").map(|s| s.parse()) {
+            None => 24,
+            Some(Ok(n)) => n,
+            Some(Err(_)) => usage(&opts),
+        };
+        let clop = tournament::Clop {
+            dir: PathBuf::from(dir),
+            traces,
+            center: four("center"),
+            spread: four("spread"),
+            propose,
+        };
+        return tournament::run_clop(&clop);
+    }
+    if matches.opt_present("players") {
+        return tournament::run_players(&traces);
+    }
+    if !traces.is_empty() {
         let pieces = match matches.opt_str("pieces") {
             None => (5, 5),
             Some(s) => Selection::parse_pieces(&s).unwrap_or_else(|| usage(&opts)),
@@ -814,7 +922,10 @@ fn run() -> anyhow::Result<()> {
             Some(Ok(n)) => n,
             Some(Err(_)) => usage(&opts),
         };
-        return run_traces(&trace, &selection, tablebase.as_deref(), bootstrap);
+        if matches.opt_present("pawn-ranks") {
+            return features::run_pawn_ranks(&traces, &selection, bootstrap);
+        }
+        return run_traces(&traces, &selection, tablebase.as_deref(), bootstrap);
     }
     let Some(dir) = tablebase else {
         usage(&opts);

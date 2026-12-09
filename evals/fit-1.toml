@@ -1,0 +1,12 @@
+# Fitted to the game results of every quiet position with
+# 6 to 12 pieces in 653 self-play games played with the
+# original weights (tune --quiet --pieces 6-12), each game
+# weighted once. Bootstrap standard deviations: knight
+# 0.36, bishop 0.44, rook 0.47, queen 0.99. Material values
+# of the pieces, in pawns.
+[pieces]
+pawn = 1.0
+knight = 2.73
+bishop = 3.31
+rook = 3.22
+queen = 6.98
