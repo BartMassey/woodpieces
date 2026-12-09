@@ -102,7 +102,7 @@ impl Connection {
         };
         let code = &response[0..3];
         for c in code.chars() {
-            if c.is_ascii_digit() {
+            if !c.is_ascii_digit() {
                 panic!("invalid code: {}", code);
             }
         }

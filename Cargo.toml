@@ -25,5 +25,9 @@ path = "src/main.rs"
 name = "endgame"
 path = "src/endgame.rs"
 
+[[bin]]
+name = "self-play"
+path = "src/selfplay.rs"
+
 [profile.release]
 debug = true

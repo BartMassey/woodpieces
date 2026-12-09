@@ -1,0 +1,494 @@
+// Copyright © 2026 Bart Massey
+// [This program is licensed under the "MIT License"]
+// Please see the file COPYING in the source
+// distribution of this software for license terms.
+
+//! Play many engine-against-engine games and record them.
+//!
+//! `self-play` is a stripped-down IMCS server that starts
+//! its own games. For each game it listens on a fresh local
+//! port and runs two `woodpieces` processes: one offers a
+//! game as White and the other accepts it as Black, each
+//! playing the given player against the server through the
+//! usual IMCS client. The server relays the moves, keeps
+//! the position so that it can send it with each move
+//! request and see when the game is over, and times both
+//! sides.
+//!
+//! There is no referee: both sides are trusted to move
+//! legally, and a move that is not legal stops the game as
+//! a failure. Clocks are shown to the clients but not
+//! enforced.
+//!
+//! # Trace Format
+//!
+//! The trace file has one line per game: the result (`W`,
+//! `B` or `D`), the seconds used by White and by Black, then
+//! the moves:
+//!
+//! ```text
+//! D 41.2 40.7 b2-b3 d5-d4 ...
+//! ```
+//!
+//! Games are appended to the trace file as they finish, so a
+//! rerun with the same file plays only the games still
+//! missing.
+
+#[allow(unused_macros)]
+#[macro_use]
+pub mod game;
+pub use crate::game::*;
+
+use anyhow::{Context, bail};
+use getopts::Options;
+
+use std::env;
+use std::fmt;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio, exit};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// How games are run.
+struct Config {
+    /// The `woodpieces` executable.
+    engine: PathBuf,
+    /// The player both engines use, as `woodpieces` takes
+    /// it: `id:1.5`, say.
+    player: String,
+    /// The endgame table directory the engines use, if any.
+    tablebase: Option<String>,
+    /// Clock time shown to each side at the start.
+    clock: Duration,
+    /// Longest wait for an engine to connect or move.
+    timeout: Duration,
+    /// Directory for the engines' standard error, if any.
+    log_dir: Option<PathBuf>,
+}
+
+/// One finished game.
+struct Record {
+    /// The winner, or `None` for a draw.
+    winner: Option<Color>,
+    /// Time used by White and by Black.
+    used: [Duration; 2],
+    /// The moves played.
+    moves: Vec<Move>,
+}
+
+impl fmt::Display for Record {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let result = match self.winner {
+            Some(color) => color.to_string(),
+            None => "D".to_string(),
+        };
+        write!(
+            f,
+            "{} {:.1} {:.1}",
+            result,
+            self.used[0].as_secs_f64(),
+            self.used[1].as_secs_f64(),
+        )?;
+        for m in &self.moves {
+            write!(f, " {}", m)?;
+        }
+        Ok(())
+    }
+}
+
+/// The engine processes of one game. Any still running
+/// when this is dropped are killed.
+struct Engines(Vec<Child>);
+
+impl Drop for Engines {
+    fn drop(&mut self) {
+        for child in &mut self.0 {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+impl Engines {
+    /// Fail if any engine has exited.
+    fn check_running(&mut self) -> anyhow::Result<()> {
+        for child in &mut self.0 {
+            if let Some(status) = child.try_wait()? {
+                bail!("engine exited early: {}", status);
+            }
+        }
+        Ok(())
+    }
+
+    /// Give the engines up to `grace` to exit by themselves.
+    fn finish(&mut self, grace: Duration) {
+        let deadline = Instant::now() + grace;
+        while Instant::now() < deadline {
+            let exited = |child: &mut Child| matches!(child.try_wait(), Ok(Some(_)));
+            if self.0.iter_mut().all(exited) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+/// A connected IMCS client.
+struct Client {
+    writer: TcpStream,
+    reader: BufReader<TcpStream>,
+}
+
+impl Client {
+    /// Set up a client on a newly accepted connection.
+    fn new(stream: TcpStream, timeout: Duration) -> io::Result<Client> {
+        stream.set_nonblocking(false)?;
+        stream.set_read_timeout(Some(timeout))?;
+        stream.set_nodelay(true)?;
+        let reader = BufReader::new(stream.try_clone()?);
+        Ok(Client {
+            writer: stream,
+            reader,
+        })
+    }
+
+    /// Send a line.
+    fn send(&mut self, line: &str) -> io::Result<()> {
+        self.writer.write_all(format!("{}\r\n", line).as_bytes())
+    }
+
+    /// Receive the next nonempty line, without its line
+    /// ending.
+    fn receive(&mut self) -> anyhow::Result<String> {
+        loop {
+            let mut line = String::new();
+            if self.reader.read_line(&mut line)? == 0 {
+                bail!("client disconnected");
+            }
+            let line = line.trim();
+            if !line.is_empty() {
+                return Ok(line.to_string());
+            }
+        }
+    }
+
+    /// Greet the client and read its offer or acceptance of
+    /// game `game_id`. Returns the color it will play.
+    fn greet(&mut self, game_id: usize) -> anyhow::Result<Color> {
+        self.send("100 imcs 2.5")?;
+        let me = self.receive()?;
+        let ["me", name, _] = me.split_whitespace().collect::<Vec<_>>()[..] else {
+            bail!("expected me, got {:?}", me);
+        };
+        self.send(&format!("201 hello {}", name))?;
+        let request = self.receive()?;
+        match request.split_whitespace().collect::<Vec<_>>()[..] {
+            ["offer", "W"] => {
+                self.send(&format!(
+                    "103 {} game waiting for offer acceptance",
+                    game_id
+                ))?;
+                Ok(White)
+            }
+            ["accept", id] if id == game_id.to_string() => Ok(Black),
+            _ => bail!("unexpected request {:?}", request),
+        }
+    }
+}
+
+/// Show a clock time as IMCS does: `01:00.000`.
+fn show_clock(t: Duration) -> String {
+    let ms = t.as_millis();
+    format!("{:02}:{:06.3}", ms / 60_000, (ms % 60_000) as f64 / 1000.0)
+}
+
+/// Start the engine that plays `color` in game `game_id`,
+/// with the given player arguments.
+fn spawn(config: &Config, game_id: usize, color: Color, players: &[&str]) -> anyhow::Result<Child> {
+    let mut command = Command::new(&config.engine);
+    command
+        .arg("--quiet")
+        .args(players)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null());
+    if let Some(dir) = &config.tablebase {
+        command.arg("--tablebase").arg(dir);
+    }
+    let stderr = match &config.log_dir {
+        Some(dir) => Stdio::from(File::create(
+            dir.join(format!("{}-{}.log", game_id, color)),
+        )?),
+        None => Stdio::null(),
+    };
+    command.stderr(stderr);
+    command
+        .spawn()
+        .with_context(|| format!("could not run {}", config.engine.display()))
+}
+
+/// Accept the two engines' connections and greet them.
+/// Returns the clients, White's first.
+fn connect(
+    listener: &TcpListener,
+    engines: &mut Engines,
+    config: &Config,
+    game_id: usize,
+) -> anyhow::Result<[Client; 2]> {
+    listener.set_nonblocking(true)?;
+    let deadline = Instant::now() + config.timeout;
+    let mut clients: [Option<Client>; 2] = [None, None];
+    while clients.iter().any(Option::is_none) {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                let mut client = Client::new(stream, config.timeout)?;
+                let color = client.greet(game_id)?;
+                if clients[color as usize].replace(client).is_some() {
+                    bail!("two clients for {}", color);
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                engines.check_running()?;
+                if Instant::now() > deadline {
+                    bail!("engines did not connect");
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let [Some(white), Some(black)] = clients else {
+        unreachable!()
+    };
+    Ok([white, black])
+}
+
+/// Play game `game_id` and return its record.
+fn play(config: &Config, game_id: usize) -> anyhow::Result<Record> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    let offer = format!("offer:selfplay:white:127.0.0.1:{}", port);
+    let accept = format!("accept:{}:selfplay:black:127.0.0.1:{}", game_id, port);
+    let mut engines = Engines(Vec::new());
+    let white_args = ["--white", &config.player, "--black", &offer];
+    engines.0.push(spawn(config, game_id, White, &white_args)?);
+    let black_args = ["--white", &accept, "--black", &config.player];
+    engines.0.push(spawn(config, game_id, Black, &black_args)?);
+
+    let mut clients = connect(&listener, &mut engines, config, game_id)?;
+    let clock = show_clock(config.clock);
+    clients[0].send(&format!("105 W {} {} game starts", clock, clock))?;
+    clients[1].send(&format!("106 B {} {} game starts", clock, clock))?;
+
+    let mut posn = Posn::initial();
+    let mut used = [Duration::ZERO; 2];
+    let mut moves = Vec::new();
+    let winner = loop {
+        let side = posn.on_move;
+        let (me, them) = (side as usize, side.opponent() as usize);
+        let legal = posn.movegen();
+        if legal.is_empty() {
+            break Some(side.opponent());
+        }
+        let remaining = |i: usize| show_clock(config.clock.saturating_sub(used[i]));
+        let client = &mut clients[me];
+        client.send("")?;
+        for line in posn.to_string().lines() {
+            client.send(line)?;
+        }
+        client.send("")?;
+        client.send(&format!("? {} {}", remaining(me), remaining(them)))?;
+        let start = Instant::now();
+        let reply = client
+            .receive()
+            .with_context(|| format!("waiting for {} to move", side))?;
+        used[me] += start.elapsed();
+        let Some(&m) = legal.iter().find(|m| m.to_string() == reply) else {
+            bail!("{} sent {:?}, not a legal move", side, reply);
+        };
+        clients[them].send(&format!("! {}", m))?;
+        moves.push(m);
+        match posn.make_move(&m).0 {
+            Playing(_) => (),
+            Win(_) => break Some(side),
+            Draw => break None,
+            v => bail!("move {} gave {}", m, v),
+        }
+    };
+
+    // An engine whose own move ended the game has already
+    // quit, so failures to send are expected here.
+    let (code, text) = match winner {
+        Some(White) => ("231", "W wins"),
+        Some(Black) => ("232", "B wins"),
+        None => ("230", "draw"),
+    };
+    for client in &mut clients {
+        let _ = client.send(&format!("= {}", text));
+        let _ = client.send(&format!("{} {}", code, text));
+    }
+    drop(clients);
+    engines.finish(Duration::from_secs(5));
+    Ok(Record {
+        winner,
+        used,
+        moves,
+    })
+}
+
+/// Running totals for progress reports.
+#[derive(Default)]
+struct Totals {
+    games: usize,
+    wins: [usize; 2],
+    draws: usize,
+    plies: usize,
+    failures: usize,
+}
+
+/// Report bad usage and exit.
+fn usage(opts: &Options) -> ! {
+    let brief = "self-play: usage: self-play --trace FILE [options]";
+    eprint!("{}", opts.usage(brief));
+    exit(1);
+}
+
+/// Process command-line arguments and play as instructed.
+fn run() -> anyhow::Result<()> {
+    let args: Vec<String> = env::args().collect();
+    let mut opts = Options::new();
+    opts.optopt("", "trace", "append game records to FILE", "FILE");
+    opts.optopt("", "games", "total games wanted (default 10000)", "N");
+    opts.optopt("", "jobs", "games at once (default: one per CPU)", "N");
+    opts.optopt("", "player", "engine player (default id:1.5)", "PLAYER");
+    opts.optopt("", "tablebase", "engines consult tables in DIR", "DIR");
+    opts.optopt("", "clock", "clock shown to each side (default 60)", "SECS");
+    opts.optopt("", "engine", "woodpieces executable", "PATH");
+    opts.optopt("", "log-dir", "save engine standard error in DIR", "DIR");
+    let matches = match opts.parse(&args[1..]) {
+        Ok(m) => m,
+        Err(f) => {
+            eprintln!("{}", f);
+            usage(&opts);
+        }
+    };
+    let number = |name: &str, default: usize| -> usize {
+        match matches.opt_str(name).map(|s| s.parse()) {
+            None => default,
+            Some(Ok(n)) => n,
+            Some(Err(_)) => usage(&opts),
+        }
+    };
+    let Some(trace_path) = matches.opt_str("trace").map(PathBuf::from) else {
+        usage(&opts);
+    };
+    let ngames = number("games", 10000);
+    let cpus = thread::available_parallelism().map_or(1, |n| n.get());
+    let jobs = number("jobs", cpus);
+    let engine = match matches.opt_str("engine") {
+        Some(path) => PathBuf::from(path),
+        None => env::current_exe()?.with_file_name("woodpieces"),
+    };
+    let log_dir = matches.opt_str("log-dir").map(PathBuf::from);
+    if let Some(dir) = &log_dir {
+        fs::create_dir_all(dir)?;
+    }
+    let config = Config {
+        engine,
+        player: matches.opt_str("player").unwrap_or("id:1.5".to_string()),
+        tablebase: matches.opt_str("tablebase"),
+        clock: Duration::from_secs(number("clock", 60) as u64),
+        timeout: Duration::from_secs(120),
+        log_dir,
+    };
+
+    let done = match fs::read_to_string(&trace_path) {
+        Ok(text) => text.lines().count(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => 0,
+        Err(e) => return Err(e).context("could not read trace file"),
+    };
+    let trace = Mutex::new(
+        OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&trace_path)
+            .context("could not open trace file")?,
+    );
+    eprintln!(
+        "{} games in {}; playing {} more, {} at a time",
+        done,
+        trace_path.display(),
+        ngames.saturating_sub(done),
+        jobs,
+    );
+
+    let next = AtomicUsize::new(done);
+    let totals = Mutex::new(Totals::default());
+    let start = Instant::now();
+    thread::scope(|scope| {
+        for _ in 0..jobs {
+            scope.spawn(|| {
+                loop {
+                    let game_id = next.fetch_add(1, Ordering::Relaxed);
+                    if game_id >= ngames {
+                        break;
+                    }
+                    let record = play(&config, game_id);
+                    let mut t = totals.lock().unwrap();
+                    let record = match record {
+                        Ok(record) => record,
+                        Err(e) => {
+                            t.failures += 1;
+                            eprintln!("game {}: {:#}", game_id, e);
+                            continue;
+                        }
+                    };
+                    let line = format!("{}\n", record);
+                    if let Err(e) = trace.lock().unwrap().write_all(line.as_bytes()) {
+                        eprintln!("could not write trace: {}", e);
+                        exit(1);
+                    }
+                    t.games += 1;
+                    match record.winner {
+                        Some(color) => t.wins[color as usize] += 1,
+                        None => t.draws += 1,
+                    }
+                    t.plies += record.moves.len();
+                    if t.games % 10 == 0 {
+                        let elapsed = start.elapsed().as_secs_f64();
+                        let left = ngames.saturating_sub(done + t.games + t.failures);
+                        eprintln!(
+                            "{} games: W {} B {} D {}, {:.1} plies each, \
+                             {} failed, {:.0} s, about {:.1} h to go",
+                            t.games,
+                            t.wins[0],
+                            t.wins[1],
+                            t.draws,
+                            t.plies as f64 / t.games as f64,
+                            t.failures,
+                            elapsed,
+                            elapsed / t.games as f64 * left as f64 / 3600.0,
+                        );
+                    }
+                }
+            });
+        }
+    });
+    let t = totals.into_inner().unwrap();
+    eprintln!(
+        "played {} games: W {} B {} D {}; {} failed",
+        t.games, t.wins[0], t.wins[1], t.draws, t.failures
+    );
+    Ok(())
+}
+
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("self-play: {:#}", e);
+        exit(1);
+    }
+}
