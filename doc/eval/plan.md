@@ -135,3 +135,26 @@ each game. In the 553 games, 254 reach 5 pieces. Their
 game results match their table values in 184; the other
 70 are all table wins or losses drawn by the move-40
 rule, as they should be.
+
+2026-12-09: 100 more games with the original weights
+(`traces/og-100.txt`) took under 6 minutes on 24
+threads. In all 653 games White opens `d2-d3`, and Black
+scores better: White's score is 0.43 to 0.44. Fitting
+the first position with N pieces of each game, in pawns:
+
+| pieces | positions | knight | bishop | rook | queen |
+|--------|-----------|--------|--------|------|-------|
+| 5      | 306       | 1.56   | 1.55   | 1.81 | 2.74  |
+| 6      | 333       | 1.98   | 2.08   | 1.97 | 3.60  |
+| 8      | 457       | 2.40   | 2.31   | 2.29 | 5.04  |
+| 10     | 580       | 2.74   | 2.41   | 2.29 | 5.27  |
+| 12     | 631       | 2.68   | 2.04   | 1.58 | 4.14  |
+
+The minor pieces and the rook come out about equal, and
+the queen near 4 to 5 pawns. The fits beat the current
+values at every count, by 0.03 to 0.05 bits a position.
+But the first position with N pieces comes just after a
+capture, often mid-exchange, which likely inflates the
+value of the move (0.7 to 0.8 pawns); each fit rests on
+a few hundred positions; and the games were played by an
+engine using the current values.
