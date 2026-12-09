@@ -10,7 +10,6 @@
 use crate::board::*;
 use crate::eval::*;
 use crate::moves::*;
-use crate::myrng;
 use crate::player::*;
 use crate::posn::*;
 use crate::ttable::*;
@@ -165,7 +164,7 @@ impl NegamaxPlayer {
         };
         // Maybe shuffle the moves.
         if (unsafe { SHUFFLE_TOP } && top_level) || (unsafe { SHUFFLE_MOVES } && self.ab) {
-            myrng::shuffle(&mut moves);
+            fastrand::shuffle(&mut moves);
         };
         // Order ttable moves first by decreasing score.
         if let Some(ref ttable) = self.ttable

@@ -20,8 +20,6 @@ use crate::eval::*;
 #[cfg(test)]
 use crate::moves::*;
 use crate::posn::*;
-#[cfg(test)]
-use crate::zobrist;
 
 /// Default ttable size: see `TTable::new()` for details.
 /// XXX Cannot be bigger than 2**31 (2 billion entries)
@@ -158,7 +156,6 @@ impl TTable {
 // Just a basic sanity check on a single position.
 #[test]
 fn check_ttable_ops() {
-    zobrist::fill_table();
     let posn_str = "1 W\n\
        kqbnr\n\
        pppPp\n\

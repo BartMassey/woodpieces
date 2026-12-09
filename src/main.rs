@@ -269,10 +269,6 @@ fn usage(opts: &Options) -> ! {
 
 /// Process command-line arguments and proceed as instructed.
 fn run() -> anyhow::Result<()> {
-    // Set up the RNG.
-    myrng::seed();
-    // Set up the ttable hash data.
-    zobrist::fill_table();
     // Parse arguments.
     let args: Vec<String> = env::args().collect();
     let mut opts = Options::new();

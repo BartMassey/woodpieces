@@ -8,7 +8,6 @@
 //! Random player.
 
 use crate::eval::*;
-use crate::myrng::*;
 use crate::player::*;
 use crate::posn::*;
 
@@ -33,7 +32,7 @@ impl Player for RandomPlayer {
             return GameOver(Loss(0));
         };
         // Select a random move.
-        let move_number = randint(nmoves);
+        let move_number = fastrand::usize(..nmoves);
         let chosen_move = moves[move_number];
         // Report.
         NextMove(chosen_move, None)
