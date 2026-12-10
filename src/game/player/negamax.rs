@@ -181,18 +181,23 @@ impl NegamaxPlayer {
         window: (PosnValue, PosnValue),
     ) -> NegamaxResult {
         let score = self.eval.material(&posn.board, posn.on_move);
-        self.search(posn, depth, window, score)
+        self.search(posn, depth, window, score, (None, None))
     }
 
     /// The search behind `negamax()`. `score` is the
     /// material value of `posn` for the side on move, kept up
-    /// to date move by move.
+    /// to date move by move. `mobility` estimates the number
+    /// of legal moves of the side on move and of its
+    /// opponent, from the moves generated at the grandparent
+    /// and parent positions, where there were such
+    /// positions: see `Eval::evaluate()`.
     fn search(
         &mut self,
         posn: &mut Posn,
         depth: usize,
         (alpha, beta): (PosnValue, PosnValue),
         score: f32,
+        mobility: (Option<usize>, Option<usize>),
     ) -> NegamaxResult {
         if unsafe { CHECK_INCREMENTAL_EVAL } {
             let full = self.eval.material(&posn.board, posn.on_move);
@@ -239,6 +244,7 @@ impl NegamaxPlayer {
                 &posn.board,
                 posn.on_move,
                 score,
+                mobility,
             )));
         };
         // Check ab if required.
@@ -337,7 +343,8 @@ impl NegamaxPlayer {
                     // the best move so far matters.
                     let floor = max(move_alpha, best_value);
                     let window = (move_beta.negate(), floor.negate());
-                    let v_opp = self.search(posn, depth - 1, window, child_score);
+                    let child_mobility = (mobility.1, Some(nmoves));
+                    let v_opp = self.search(posn, depth - 1, window, child_score, child_mobility);
                     match v_opp {
                         NegamaxValue(v) => v.negate(),
                         NegamaxTimeout => {

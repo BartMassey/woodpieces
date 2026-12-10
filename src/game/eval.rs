@@ -179,6 +179,10 @@ impl Eq for PosnValue {}
 /// [mobility]
 /// moves = 0.0
 /// ```
+///
+/// The `[mobility]` section may also give `exact = true`, to
+/// count the legal moves at each leaf of the search rather
+/// than estimate them: see `evaluate()`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Eval {
     /// Material values of the pieces other than the king,
@@ -189,6 +193,9 @@ pub struct Eval {
     /// Value of each legal move of the side on move beyond
     /// its opponent's.
     mobility: f32,
+    /// Count legal moves at search leaves rather than
+    /// estimate them.
+    exact_mobility: bool,
 }
 
 /// The layout of an evaluation weights file.
@@ -207,12 +214,14 @@ struct EvalFile {
 #[serde(deny_unknown_fields, default)]
 struct MobilityValues {
     moves: f32,
+    exact: bool,
 }
 
 impl Default for MobilityValues {
     fn default() -> Self {
         MobilityValues {
             moves: Eval::DEFAULT.mobility,
+            exact: Eval::DEFAULT.exact_mobility,
         }
     }
 }
@@ -273,6 +282,7 @@ impl FromStr for Eval {
             piece_values: [p.pawn, p.knight, p.bishop, p.rook, p.queen],
             advanced_pawn: pawns.advanced,
             mobility: mobility.moves,
+            exact_mobility: mobility.exact,
         })
     }
 }
@@ -284,6 +294,7 @@ impl Eval {
         piece_values: [1.0, 1.5, 3.0, 4.0, 6.0],
         advanced_pawn: 0.0,
         mobility: 0.0,
+        exact_mobility: false,
     };
 
     /// The weights used when none are given: the original
@@ -350,14 +361,30 @@ impl Eval {
     /// The value of a position for the side on move, from its
     /// material value `material`: the material value with
     /// the positional terms, which are not kept up to date
-    /// move by move. Costs two move generations if mobility
-    /// counts, none otherwise.
-    pub fn evaluate(&self, board: &Board, on_move: Color, material: f32) -> f32 {
+    /// move by move.
+    ///
+    /// `estimates` are the numbers of legal moves of the side
+    /// on move and of its opponent, if known, as a search
+    /// knows them from the positions two plies and one ply
+    /// before. Unless mobility is exact, they stand in for
+    /// the counts in this position, which are generated only
+    /// when not known: each costs a move generation.
+    pub fn evaluate(
+        &self,
+        board: &Board,
+        on_move: Color,
+        material: f32,
+        estimates: (Option<usize>, Option<usize>),
+    ) -> f32 {
         if self.mobility == 0.0 {
             return material;
         }
-        let own = board.movegen(on_move).len() as f32;
-        let theirs = board.movegen(on_move.opponent()).len() as f32;
+        let count = |estimate: Option<usize>, color: Color| match estimate {
+            Some(n) if !self.exact_mobility => n,
+            _ => board.movegen(color).len(),
+        };
+        let own = count(estimates.0, on_move) as f32;
+        let theirs = count(estimates.1, on_move.opponent()) as f32;
         material + self.mobility * (own - theirs)
     }
 
@@ -415,6 +442,8 @@ fn weights_file_errors() {
     let mobile: Eval = good.replace("moves = 0.0", "moves = 0.25").parse().unwrap();
     assert_eq!(mobile.mobility, 0.25);
     assert!(good.replace("moves =", "move =").parse::<Eval>().is_err());
+    let exact: Eval = format!("{}exact = true\n", good).parse().unwrap();
+    assert!(exact.exact_mobility);
     let pieces: String = good
         .lines()
         .take_while(|l| !l.starts_with("[pawns]"))
