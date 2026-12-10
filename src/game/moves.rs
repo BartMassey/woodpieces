@@ -432,6 +432,27 @@ impl Board {
         moves
     }
 
+    /// Whether the given move, about to be made on this
+    /// board, changes the material: whether it captures or
+    /// promotes.
+    pub fn changes_material(&self, m: &Move) -> bool {
+        let ((rs, cs), (re, ce)) = m.coords();
+        if self.squares[re][ce] != Empty {
+            return true;
+        }
+        match self.squares[rs][cs] {
+            Full(Piece {
+                rank: Pawn,
+                color: White,
+            }) => re == NROWS - 1,
+            Full(Piece {
+                rank: Pawn,
+                color: Black,
+            }) => re == 0,
+            _ => false,
+        }
+    }
+
     /// Make the given move on the given board. Return how
     /// the move ended the game, if it did, and the undo
     /// information.

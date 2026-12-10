@@ -183,6 +183,19 @@ impl Eq for PosnValue {}
 /// The `[mobility]` section may also give `exact = true`, to
 /// count the legal moves at each leaf of the search rather
 /// than estimate them: see `evaluate()`.
+///
+/// An optional `[search]` section holds search settings that
+/// go with the weights, so that each side of a self-play
+/// match can have its own. `late_moves` turns on late move
+/// pruning near the leaves (default 0, off), and
+/// `late_depth` says how near (default 2): see
+/// `late_move_limit()`.
+///
+/// ```toml
+/// [search]
+/// late_moves = 3
+/// late_depth = 2
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Eval {
     /// Material values of the pieces other than the king,
@@ -196,6 +209,13 @@ pub struct Eval {
     /// Count legal moves at search leaves rather than
     /// estimate them.
     exact_mobility: bool,
+    /// Late move pruning: non-captures searched per ply of
+    /// remaining depth before the rest are skipped, or 0
+    /// for none.
+    late_moves: usize,
+    /// The greatest remaining depth at which late moves are
+    /// pruned.
+    late_depth: usize,
 }
 
 /// The layout of an evaluation weights file.
@@ -207,6 +227,25 @@ struct EvalFile {
     pawns: PawnValues,
     #[serde(default)]
     mobility: MobilityValues,
+    #[serde(default)]
+    search: SearchSettings,
+}
+
+/// The search settings in an evaluation weights file.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct SearchSettings {
+    late_moves: usize,
+    late_depth: usize,
+}
+
+impl Default for SearchSettings {
+    fn default() -> Self {
+        SearchSettings {
+            late_moves: Eval::DEFAULT.late_moves,
+            late_depth: Eval::DEFAULT.late_depth,
+        }
+    }
 }
 
 /// The mobility weights in an evaluation weights file.
@@ -277,12 +316,15 @@ impl FromStr for Eval {
             pieces: p,
             pawns,
             mobility,
+            search,
         } = toml::from_str(s)?;
         Ok(Eval {
             piece_values: [p.pawn, p.knight, p.bishop, p.rook, p.queen],
             advanced_pawn: pawns.advanced,
             mobility: mobility.moves,
             exact_mobility: mobility.exact,
+            late_moves: search.late_moves,
+            late_depth: search.late_depth,
         })
     }
 }
@@ -295,6 +337,8 @@ impl Eval {
         advanced_pawn: 0.0,
         mobility: 0.0,
         exact_mobility: false,
+        late_moves: 0,
+        late_depth: 2,
     };
 
     /// The weights used when none are given: the original
@@ -308,6 +352,30 @@ impl Eval {
     /// Read weights from the weights file at `path`.
     pub fn load(path: impl AsRef<Path>) -> Result<Eval, EvalFileError> {
         Ok(fs::read_to_string(path)?.parse()?)
+    }
+
+    /// How many non-captures to search at a position with
+    /// `depth` plies of search remaining before skipping the
+    /// rest, or `None` to search them all. Late move pruning
+    /// assumes that captures and the moves the transposition
+    /// table likes are searched first, so that by then the
+    /// moves left are unlikely to matter. The limit grows
+    /// with the remaining depth, since skipping a move skips
+    /// more search there.
+    pub fn late_move_limit(&self, depth: usize) -> Option<usize> {
+        if self.late_moves == 0 || depth > self.late_depth {
+            return None;
+        }
+        Some(self.late_moves * depth)
+    }
+
+    /// The same weights and settings without late move
+    /// pruning.
+    pub fn without_pruning(self) -> Eval {
+        Eval {
+            late_moves: 0,
+            ..self
+        }
     }
 
     /// Material value of a piece. Should not be called with
@@ -444,6 +512,18 @@ fn weights_file_errors() {
     assert!(good.replace("moves =", "move =").parse::<Eval>().is_err());
     let exact: Eval = format!("{}exact = true\n", good).parse().unwrap();
     assert!(exact.exact_mobility);
+    let pruned: Eval = format!("{}[search]\nlate_moves = 3\n", good)
+        .parse()
+        .unwrap();
+    assert_eq!(pruned.late_move_limit(1), Some(3));
+    assert_eq!(pruned.late_move_limit(2), Some(6));
+    assert_eq!(pruned.late_move_limit(3), None);
+    assert_eq!(pruned.without_pruning().late_move_limit(1), None);
+    assert!(
+        format!("{}[search]\nlate_move = 3\n", good)
+            .parse::<Eval>()
+            .is_err()
+    );
     let pieces: String = good
         .lines()
         .take_while(|l| !l.starts_with("[pawns]"))

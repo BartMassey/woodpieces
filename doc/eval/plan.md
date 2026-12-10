@@ -282,3 +282,34 @@ positions: much of Black's edge came from the opening. At
 1.5 seconds a move (`traces/match6/`, 100 positions),
 estimated mobility beat `fit-1-adv` by +81 Elo (+47 to
 +117), where exact mobility had lost by 67.
+
+2026-12-09: The search now orders moves with
+transposition table entries first, then captures and
+promotions, then the rest; before, only table entries
+were ordered, and only at depth 2 or more. Searching the
+40 positions to depth 6 with `evals/mob-1.toml`, nodes fell
+from 12.05 M to 3.22 M and time from 1.83 s to 0.92 s,
+for the same search values.
+
+Late move pruning (`[search] late_moves`, `late_depth`,
+off by default) skips the non-captures beyond
+`late_moves` per ply of remaining depth, at most
+`late_depth` plies from the leaves, unless every move
+searched so far loses, since then the skipped move might
+be the one that saves the king. With 3 and 3, depth 6
+took 1.10 M nodes and 0.63 s, and settings from 2 to 4
+and depths 2 and 3 ranged from 0.76 M nodes and 0.53 s to
+1.63 M and 0.78 s. Each ply of depth costs about 3.3
+times the last, so pruning's 1.5 times is about 0.4 ply.
+At 1.5 seconds a move (`traces/match7/`, 100 positions,
+both sides with the new ordering), `evals/mob-1-lmp.toml`
+scored 0.490 ± 0.026 against `evals/mob-1.toml`: -7 Elo
+(-42 to +28), no measurable effect.
+
+Timing with the default transposition table (2^22
+entries, 168 MB) adds about 0.1 s a process, as the
+table's pages are zeroed on first touch, which swamped
+these small searches; the times above use `--ttable 18`.
+Earlier per-position times in this plan, such as exact
+mobility's 43% speed, include that overhead and
+understate the differences. A game pays it only once.

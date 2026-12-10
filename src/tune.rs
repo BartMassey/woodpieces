@@ -477,16 +477,9 @@ impl GamePosition {
 /// material cannot change on this move. Its opponent may
 /// still have captures.
 fn is_quiet(posn: &Posn) -> bool {
-    let last_row = match posn.on_move {
-        White => NROWS - 1,
-        Black => 0,
-    };
-    posn.movegen().iter().all(|m| {
-        let ((rs, cs), (re, ce)) = m.coords();
-        let captures = posn.board.squares[re][ce] != Empty;
-        let promotes = posn.board.squares[rs][cs].rank() == Some(Pawn) && re == last_row;
-        !captures && !promotes
-    })
+    posn.movegen()
+        .iter()
+        .all(|m| !posn.board.changes_material(m))
 }
 
 /// Replay `game`, checking that its moves are legal and that

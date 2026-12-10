@@ -258,7 +258,7 @@ impl NegamaxPlayer {
                 search_timer: None,
                 ttable: None,
                 tablebase: None,
-                eval: self.eval,
+                eval: self.eval.without_pruning(),
             };
             player.check_ab = false;
             player.search_timer = None;
@@ -309,32 +309,52 @@ impl NegamaxPlayer {
         if (unsafe { SHUFFLE_TOP } && top_level) || (unsafe { SHUFFLE_MOVES } && self.ab) {
             fastrand::shuffle(&mut moves);
         };
-        // Order moves with ttable entries first, best for us
-        // first. An entry holds the child's value for the
-        // opponent, on move there, so a move's value for us
-        // is its negation. Moves without entries go last.
-        if let Some(ref ttable) = self.ttable
-            && depth >= 2
-        {
-            let mut move_values = Vec::with_capacity(moves.len());
-            for ref m in moves {
-                let (_, undo) = posn.make_move(m);
-                let ttval = ttable.guess(posn).map(|v| v.negate());
-                posn.unmake_move(m, &undo);
-                move_values.push((ttval, *m))
-            }
-            // Sort move-values in reverse order by value only.
-            move_values.sort_by_key(|a| std::cmp::Reverse(a.0));
-            // Keep just the moves.
-            moves = move_values.iter().map(|mv| mv.1).collect();
+        // Order the moves: those with ttable entries first,
+        // best for us first, then captures and promotions,
+        // then the rest. An entry holds the child's value for
+        // the opponent, on move there, so a move's value for
+        // us is its negation. The sort is stable, so moves
+        // that tie keep their order.
+        let mut keyed = Vec::with_capacity(moves.len());
+        for m in moves {
+            let ttval = match self.ttable {
+                Some(ref ttable) if depth >= 2 => {
+                    let (_, undo) = posn.make_move(&m);
+                    let ttval = ttable.guess(posn).map(|v| v.negate());
+                    posn.unmake_move(&m, &undo);
+                    ttval
+                }
+                _ => None,
+            };
+            keyed.push((ttval, posn.board.changes_material(&m), m));
+        }
+        keyed.sort_by_key(|&(ttval, tactical, _)| Reverse((ttval, tactical)));
+        // Late move pruning: past the limit, non-captures are
+        // skipped, except while every move searched loses,
+        // since then a skipped move might be the one that
+        // saves the king.
+        let late_limit = if self.ab && !top_level {
+            self.eval.late_move_limit(depth)
+        } else {
+            None
         };
+        let mut quiet_searched = 0;
         // The actual search. Move values are compared with
         // the window as move values: see
         // `one_ply_shorter()`.
         let (move_alpha, move_beta) = (one_ply_shorter(alpha), one_ply_shorter(beta));
         let mut best_value = Loss(0);
         let mut best_move = None;
-        for ref m in moves {
+        for (_, tactical, ref m) in keyed {
+            if !tactical {
+                if let Some(limit) = late_limit
+                    && quiet_searched >= limit
+                    && !matches!(best_value, Loss(_))
+                {
+                    continue;
+                }
+                quiet_searched += 1;
+            }
             let (result, undo) = posn.make_move(m);
             let v = match result {
                 None => {
