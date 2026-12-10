@@ -64,6 +64,8 @@ pub use crate::game::*;
 
 #[path = "tune/features.rs"]
 mod features;
+#[path = "tune/positions.rs"]
+mod positions;
 #[path = "tune/tournament.rs"]
 mod tournament;
 
@@ -429,7 +431,7 @@ fn read_trace(path: &Path) -> anyhow::Result<Vec<TraceGame>> {
                 evals[0] = Some(path.to_string());
             } else if let Some(path) = word.strip_prefix("black=") {
                 evals[1] = Some(path.to_string());
-            } else if !word.starts_with("game=") {
+            } else if !word.starts_with("game=") && !word.starts_with("start=") {
                 moves.push(word.to_string());
             }
         }
@@ -546,8 +548,9 @@ struct Selection {
 }
 
 impl Selection {
-    /// Parse `--pieces`: `N`, or `LO-HI`.
-    fn parse_pieces(s: &str) -> Option<(usize, usize)> {
+    /// Parse a count or a range of counts, as `--pieces` and
+    /// `--plies` take them: `N`, or `LO-HI`.
+    fn parse_range(s: &str) -> Option<(usize, usize)> {
         match s.split_once('-') {
             Some((lo, hi)) => Some((lo.parse().ok()?, hi.parse().ok()?)),
             None => {
@@ -823,6 +826,20 @@ fn run() -> anyhow::Result<()> {
         "with --traces, compare the fit with piece values only \
          to fits that add each side's number of legal moves",
     );
+    opts.optopt(
+        "",
+        "positions",
+        "with --traces, print N starting positions for matches, \
+         from distinct games, as moves from the initial position",
+        "N",
+    );
+    opts.optopt(
+        "",
+        "plies",
+        "with --positions, take positions N plies deep, or LO to \
+         HI plies (default 4-24)",
+        "N|LO-HI",
+    );
     opts.optflag(
         "",
         "players",
@@ -914,10 +931,20 @@ fn run() -> anyhow::Result<()> {
     if matches.opt_present("players") {
         return tournament::run_players(&traces);
     }
+    if let Some(n) = matches.opt_str("positions") {
+        let Ok(n) = n.parse() else {
+            usage(&opts);
+        };
+        let plies = match matches.opt_str("plies") {
+            None => (4, 24),
+            Some(s) => Selection::parse_range(&s).unwrap_or_else(|| usage(&opts)),
+        };
+        return positions::run_positions(&traces, n, plies);
+    }
     if !traces.is_empty() {
         let pieces = match matches.opt_str("pieces") {
             None => (5, 5),
-            Some(s) => Selection::parse_pieces(&s).unwrap_or_else(|| usage(&opts)),
+            Some(s) => Selection::parse_range(&s).unwrap_or_else(|| usage(&opts)),
         };
         let selection = Selection {
             pieces,

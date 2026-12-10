@@ -254,3 +254,31 @@ scored 0.716 ± 0.009, +160 Elo (95% interval +145 to
 values alone (`evals/mob-1-pieces.toml`) scored 0.511 ±
 0.009, +8 Elo: mobility is the whole effect. The 1,600
 depth-6 games took 3.5 minutes; 64% were drawn.
+
+2026-12-09: The search now estimates mobility at a leaf
+from the moves generated at its parent and grandparent,
+free at the leaf (`[mobility] exact = true` counts
+instead). Searching 40 positions to depth 6, the estimate
+runs as many nodes a second as no mobility at all, but
+searches 22% more nodes, ties between leaves being
+rarer; exact counting runs at 43% of the speed.
+
+Matches at a fixed depth turned out to be nearly
+deterministic: from the initial position, engines with
+mobility repeat a handful of games, so `traces/match3/`
+and `traces/match4/` overstate their precision and are
+superseded. `tune --positions` now draws starting
+positions, one each from distinct timed games, 4 to 24
+plies deep, quiet, with equal material; `testing/starts-1.txt`
+holds 400 of them, and `testing/pairs.sh` schedules a pair
+of games, one with each color, from each. From those
+positions at depth 6 (`traces/match5/`, 400 pairs each, all
+1,600 games distinct), estimated mobility beat
+`fit-1-adv` by +108 Elo (95% interval +91 to +124) and
+lost to exact mobility by -27 (-42 to -12); fitted
+together, exact is +135 ± 18 over `fit-1-adv`, estimated
++108 ± 13. Playing White was worth -7 ± 9 Elo from these
+positions: much of Black's edge came from the opening. At
+1.5 seconds a move (`traces/match6/`, 100 positions),
+estimated mobility beat `fit-1-adv` by +81 Elo (+47 to
++117), where exact mobility had lost by 67.

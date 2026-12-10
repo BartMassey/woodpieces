@@ -31,11 +31,13 @@
 //! ```
 //!
 //! Games played with weights files given, by option or by
-//! schedule, record them after the times, and games from a
-//! schedule record their line number in it, counting from 0:
+//! schedule, record them after the times; games from a
+//! schedule record their line number in it, counting from 0;
+//! and games from a starting position record the number of
+//! moves, at the start of the move list, that set it up:
 //!
 //! ```text
-//! W 38.0 39.2 game=17 white=evals/a.toml black=evals/b.toml b2-b3 ...
+//! W 38.0 39.2 game=17 white=evals/a.toml black=evals/b.toml start=6 b2-b3 ...
 //! ```
 //!
 //! Games are appended to the trace file as they finish, so a
@@ -46,7 +48,10 @@
 //!
 //! With `--schedule FILE`, each line of the file is one game:
 //! White's weights file, then Black's, with `-` for the
-//! engine's default weights.
+//! engine's default weights, then optionally the moves from
+//! the initial position to the game's starting position.
+//! The engines start from that position (`woodpieces
+//! --posn`); their clocks start there too.
 
 #[allow(unused_macros)]
 #[macro_use]
@@ -98,6 +103,9 @@ struct Record {
     /// The weights files of White's and Black's engines, if
     /// not the default weights.
     evals: [Option<String>; 2],
+    /// The number of moves, at the start of `moves`, that set
+    /// up the starting position.
+    start: usize,
 }
 
 impl fmt::Display for Record {
@@ -120,6 +128,9 @@ impl fmt::Display for Record {
             if let Some(path) = eval {
                 write!(f, " {}={}", side, path)?;
             }
+        }
+        if self.start > 0 {
+            write!(f, " start={}", self.start)?;
         }
         for m in &self.moves {
             write!(f, " {}", m)?;
@@ -295,23 +306,48 @@ fn connect(
 }
 
 /// One game to play: the weights files for White's and
-/// Black's engines, if not the default weights, and the
-/// game's line in the schedule, if any.
+/// Black's engines, if not the default weights, the game's
+/// line in the schedule, if any, and the moves to its
+/// starting position.
 #[derive(Clone)]
 struct Pairing {
     evals: [Option<String>; 2],
     scheduled: Option<usize>,
+    start: Vec<Move>,
+}
+
+/// The position after `moves` from the initial position, if
+/// they are legal and leave the game going.
+fn starting_position(moves: &[Move]) -> Option<Posn> {
+    let mut posn = Posn::initial();
+    for m in moves {
+        if !posn.movegen().contains(m) || posn.make_move(m).0.is_some() {
+            return None;
+        }
+    }
+    Some(posn)
 }
 
 /// Read a schedule: each line names White's weights file,
-/// then Black's, with `-` for the default weights.
+/// then Black's, with `-` for the default weights, then the
+/// moves to the starting position, if any.
 fn read_schedule(path: &Path) -> anyhow::Result<Vec<Pairing>> {
     let text = fs::read_to_string(path)
         .with_context(|| format!("could not read schedule {}", path.display()))?;
     let mut pairings = Vec::new();
     for (i, line) in text.lines().filter(|l| !l.trim().is_empty()).enumerate() {
-        let [white, black] = line.split_whitespace().collect::<Vec<_>>()[..] else {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let [white, black, ..] = words[..] else {
             bail!("{}: bad schedule line {:?}", path.display(), line);
+        };
+        let start = words[2..]
+            .iter()
+            .map(|w| w.parse::<Move>())
+            .collect::<Result<Vec<_>, _>>()
+            .ok()
+            .filter(|moves| starting_position(moves).is_some());
+        let Some(start) = start else {
+            bail!("{}: bad starting moves in {:?}", path.display(), line);
         };
         let eval = |name: &str| -> anyhow::Result<Option<String>> {
             if name == "-" {
@@ -323,6 +359,7 @@ fn read_schedule(path: &Path) -> anyhow::Result<Vec<Pairing>> {
         pairings.push(Pairing {
             evals: [eval(white)?, eval(black)?],
             scheduled: Some(i),
+            start,
         });
     }
     Ok(pairings)
@@ -354,6 +391,16 @@ fn play(config: &Config, game_id: usize, pairing: &Pairing) -> anyhow::Result<Re
     if let Some(path) = &pairing.evals[1] {
         black_args.extend(["--eval", path]);
     }
+    let mut posn = starting_position(&pairing.start).expect("bad starting moves");
+    let posn_file = match pairing.start.is_empty() {
+        true => None,
+        false => Some(PosnFile::new(&posn, game_id)?),
+    };
+    if let Some(PosnFile(path)) = &posn_file {
+        let path = path.to_str().expect("non-UTF-8 temporary path");
+        white_args.extend(["--posn", path]);
+        black_args.extend(["--posn", path]);
+    }
     let mut engines = Engines(Vec::new());
     engines.0.push(spawn(config, game_id, White, &white_args)?);
     engines.0.push(spawn(config, game_id, Black, &black_args)?);
@@ -363,9 +410,8 @@ fn play(config: &Config, game_id: usize, pairing: &Pairing) -> anyhow::Result<Re
     clients[0].send(&format!("105 W {} {} game starts", clock, clock))?;
     clients[1].send(&format!("106 B {} {} game starts", clock, clock))?;
 
-    let mut posn = Posn::initial();
     let mut used = [Duration::ZERO; 2];
-    let mut moves = Vec::new();
+    let mut moves = pairing.start.clone();
     let winner = loop {
         let side = posn.on_move;
         let (me, them) = (side as usize, side.opponent() as usize);
@@ -418,7 +464,27 @@ fn play(config: &Config, game_id: usize, pairing: &Pairing) -> anyhow::Result<Re
         moves,
         scheduled: pairing.scheduled,
         evals: pairing.evals.clone(),
+        start: pairing.start.len(),
     })
+}
+
+/// A temporary file holding a game's starting position, for
+/// the engines to read. It is removed when dropped.
+struct PosnFile(PathBuf);
+
+impl PosnFile {
+    fn new(posn: &Posn, game_id: usize) -> anyhow::Result<PosnFile> {
+        let path =
+            env::temp_dir().join(format!("self-play-{}-{}.posn", std::process::id(), game_id));
+        fs::write(&path, posn.to_string()).context("could not write starting position")?;
+        Ok(PosnFile(path))
+    }
+}
+
+impl Drop for PosnFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
 }
 
 /// Running totals for progress reports.
@@ -516,6 +582,7 @@ fn run() -> anyhow::Result<()> {
             let pairing = Pairing {
                 evals: [matches.opt_str("white-eval"), matches.opt_str("black-eval")],
                 scheduled: None,
+                start: Vec::new(),
             };
             (vec![pairing; ngames], (done..ngames).collect())
         }
