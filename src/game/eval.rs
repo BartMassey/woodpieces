@@ -173,6 +173,11 @@ impl Eq for PosnValue {}
 /// # Bonus for a pawn a step from promotion (default 1.0).
 /// [pawns]
 /// advanced = 0.0
+///
+/// # Value of each legal move the side on move has beyond its
+/// # opponent's, at the leaves of the search (default 0.1).
+/// [mobility]
+/// moves = 0.0
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Eval {
@@ -181,6 +186,9 @@ pub struct Eval {
     piece_values: [f32; NRANKS - 1],
     /// Bonus for a pawn a step from promotion.
     advanced_pawn: f32,
+    /// Value of each legal move of the side on move beyond
+    /// its opponent's.
+    mobility: f32,
 }
 
 /// The layout of an evaluation weights file.
@@ -190,6 +198,23 @@ struct EvalFile {
     pieces: PieceValues,
     #[serde(default)]
     pawns: PawnValues,
+    #[serde(default)]
+    mobility: MobilityValues,
+}
+
+/// The mobility weights in an evaluation weights file.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct MobilityValues {
+    moves: f32,
+}
+
+impl Default for MobilityValues {
+    fn default() -> Self {
+        MobilityValues {
+            moves: Eval::DEFAULT.mobility,
+        }
+    }
 }
 
 /// The pawn bonuses in an evaluation weights file.
@@ -239,10 +264,15 @@ impl FromStr for Eval {
 
     /// Read weights in the weights file format.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let EvalFile { pieces: p, pawns } = toml::from_str(s)?;
+        let EvalFile {
+            pieces: p,
+            pawns,
+            mobility,
+        } = toml::from_str(s)?;
         Ok(Eval {
             piece_values: [p.pawn, p.knight, p.bishop, p.rook, p.queen],
             advanced_pawn: pawns.advanced,
+            mobility: mobility.moves,
         })
     }
 }
@@ -253,12 +283,14 @@ impl Eval {
     pub const ORIGINAL: Eval = Eval {
         piece_values: [1.0, 1.5, 3.0, 4.0, 6.0],
         advanced_pawn: 0.0,
+        mobility: 0.0,
     };
 
     /// The weights used when none are given: the original
     /// piece values, with the default weights for the rest.
     pub const DEFAULT: Eval = Eval {
         advanced_pawn: 1.0,
+        mobility: 0.1,
         ..Eval::ORIGINAL
     };
 
@@ -315,6 +347,20 @@ impl Eval {
         value
     }
 
+    /// The value of a position for the side on move, from its
+    /// material value `material`: the material value with
+    /// the positional terms, which are not kept up to date
+    /// move by move. Costs two move generations if mobility
+    /// counts, none otherwise.
+    pub fn evaluate(&self, board: &Board, on_move: Color, material: f32) -> f32 {
+        if self.mobility == 0.0 {
+            return material;
+        }
+        let own = board.movegen(on_move).len() as f32;
+        let theirs = board.movegen(on_move.opponent()).len() as f32;
+        material + self.mobility * (own - theirs)
+    }
+
     /// The change in material value, for the side that
     /// moved, from move `m`, just made on `board` with undo
     /// information `undo`. The move must not have captured a
@@ -366,6 +412,9 @@ fn weights_file_errors() {
         .unwrap();
     assert_eq!(advanced.advanced_pawn, 2.5);
     assert!(good.replace("advanced", "advance").parse::<Eval>().is_err());
+    let mobile: Eval = good.replace("moves = 0.0", "moves = 0.25").parse().unwrap();
+    assert_eq!(mobile.mobility, 0.25);
+    assert!(good.replace("moves =", "move =").parse::<Eval>().is_err());
     let pieces: String = good
         .lines()
         .take_while(|l| !l.starts_with("[pawns]"))

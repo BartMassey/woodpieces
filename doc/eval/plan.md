@@ -229,3 +229,28 @@ opening (13–20 pieces: knight 3.13, bishop 3.80, rook
 pieces), the same direction as the tournament values:
 being a pawn down early costs little. A phase-dependent
 (tapered) evaluation may reconcile the two.
+
+2026-12-09: Advanced pawns now get a bonus, 1 pawn by
+default (`[pawns] advanced`). `tune --mobility` adds each
+side's number of legal moves to the flat fit. With 6 to
+12 pieces, a legal move of difference is worth 0.11 ± 0.02
+pawns, improving the fit by 12.5 ± 3.1 bits; the two
+sides' moves weigh the same (+0.12 and -0.11), and the
+piece values fall by about a fifth (knight 2.27, bishop
+2.59, rook 2.62, queen 5.88), mobility having carried part
+of their value. With 13 to 20 pieces, mobility predicts
+nothing (-0.02 ± 0.02). The evaluator now adds mobility at
+the leaves of the search (`[mobility] moves`, 0.1 by
+default), at the cost of two move generations a leaf.
+
+2026-12-09: Mobility at 1.5 seconds a move lost to the
+same evaluator without it (`traces/match2/`, 100 pairs):
+0.405 ± 0.027, -67 Elo. Its two move generations a leaf
+make the search about five times slower. At a fixed depth
+of 6 (`traces/match3/`, 400 pairs each against
+`evals/fit-1-adv.toml`), mobility (`evals/mob-1.toml`)
+scored 0.716 ± 0.009, +160 Elo (95% interval +145 to
++176), winning 355 games and losing 10, while its piece
+values alone (`evals/mob-1-pieces.toml`) scored 0.511 ±
+0.009, +8 Elo: mobility is the whole effect. The 1,600
+depth-6 games took 3.5 minutes; 64% were drawn.

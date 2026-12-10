@@ -3,18 +3,26 @@
 // Please see the file COPYING in the source
 // distribution of this software for license terms.
 
-//! Fits of positional features for `tune --pawn-ranks`: is a
-//! pawn's value worth splitting by how far it has advanced?
+//! Fits of positional features for `tune --pawn-ranks` and
+//! `tune --mobility`: would the evaluator gain from a
+//! feature beyond the material values?
 //!
-//! Two models are fitted to the same positions and games:
-//! the flat model of the other position fits (the move, then
-//! the side on move's surplus of each piece), and a model in
-//! which the pawn's single surplus is replaced by one surplus
-//! for each pawn rank, counted from each side's own end of
-//! the board: rank 2 is a pawn that has not moved, and rank 5
-//! one a step from promotion. Values are reported in units
-//! of the flat model's pawn, so the piece values of the two
-//! models are comparable.
+//! Several models are fitted to the same positions and
+//! games. The first is the flat model of the other position
+//! fits: the move, then the side on move's surplus of each
+//! piece. The others add to it or refine it:
+//!
+//! * By pawn rank: the pawn's single surplus is replaced by
+//!   one surplus for each rank, counted from each side's own
+//!   end of the board: rank 2 is a pawn that has not moved,
+//!   and rank 5 one a step from promotion.
+//! * Mobility: the number of legal moves of each side, as
+//!   one feature, the side on move's less its opponent's, or
+//!   as two.
+//!
+//! Values are reported in units of the flat model's pawn, so
+//! that the models' piece values are comparable, with the
+//! improvement in fit of each model over the flat one.
 
 use crate::tournament::{GameObs, fit_logistic};
 use crate::*;
@@ -25,47 +33,105 @@ use std::f64::consts::LN_2;
 /// of the board, from 1 like chess ranks.
 const PAWN_RANKS: [usize; 4] = [2, 3, 4, 5];
 
-/// The pieces valued in both models, after the pawns.
+/// The pieces valued in every model, after the pawns.
 const PIECES: [Rank; 4] = [Knight, Bishop, Rook, Queen];
 
-/// Number of flat-model features: the move, the pawn, then
-/// the other pieces.
-const NFLAT: usize = 2 + PIECES.len();
+/// How a model counts mobility.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Mobility {
+    /// Not at all.
+    Ignored,
+    /// As one feature: the side on move's legal moves less
+    /// its opponent's.
+    Difference,
+    /// As two features: the side on move's legal moves, and
+    /// its opponent's.
+    Each,
+}
 
-/// Number of ranked-model features: the move, a pawn on each
-/// rank, then the other pieces.
-const NRANKED: usize = 1 + PAWN_RANKS.len() + PIECES.len();
+/// The features of a model of the game result.
+#[derive(Clone, Copy)]
+pub struct Model {
+    /// A pawn surplus for each pawn rank, not just one.
+    pub pawn_ranks: bool,
+    /// How mobility is counted.
+    pub mobility: Mobility,
+}
 
-/// The features of a position: the move, then the side on
-/// move's surplus of pawns, by rank if `ranked`, then of
-/// each other piece.
-fn features(p: &GamePosition, ranked: bool) -> Vec<f64> {
-    let npawn = if ranked { PAWN_RANKS.len() } else { 1 };
-    let mut x = vec![0.0; 1 + npawn + PIECES.len()];
-    x[0] = 1.0;
-    for (row, squares) in p.board.squares.iter().enumerate() {
-        for square in squares {
-            let Full(piece) = *square else {
-                continue;
-            };
-            let sign = if piece.color == p.on_move { 1.0 } else { -1.0 };
-            let k = match piece.rank {
-                King => continue,
-                Pawn if ranked => {
-                    let rank = match piece.color {
-                        White => row + 1,
-                        Black => NROWS - row,
-                    };
-                    let i = PAWN_RANKS.iter().position(|&r| r == rank);
-                    1 + i.expect("pawn on its first or last rank")
-                }
-                Pawn => 1,
-                rank => 1 + npawn + PIECES.iter().position(|&r| r == rank).unwrap(),
-            };
-            x[k] += sign;
+impl Model {
+    /// The flat model.
+    pub const FLAT: Model = Model {
+        pawn_ranks: false,
+        mobility: Mobility::Ignored,
+    };
+
+    /// A short description of the model.
+    fn describe(&self) -> &'static str {
+        match (self.pawn_ranks, self.mobility) {
+            (false, Mobility::Ignored) => "flat",
+            (true, Mobility::Ignored) => "pawn ranks",
+            (_, Mobility::Difference) => "mobility difference",
+            (_, Mobility::Each) => "mobility of each side",
         }
     }
-    x
+
+    /// The names of the model's features.
+    fn names(&self) -> Vec<String> {
+        let mut names = vec!["move".to_string()];
+        if self.pawn_ranks {
+            names.extend(PAWN_RANKS.iter().map(|r| format!("pawn {}", r)));
+        } else {
+            names.push("pawn".to_string());
+        }
+        names.extend(PIECES.iter().map(|r| format!("{:?}", r)));
+        match self.mobility {
+            Mobility::Ignored => (),
+            Mobility::Difference => names.push("mobility".to_string()),
+            Mobility::Each => {
+                names.push("own moves".to_string());
+                names.push("their moves".to_string());
+            }
+        }
+        names
+    }
+
+    /// The features of a position.
+    fn features(&self, p: &GamePosition) -> Vec<f64> {
+        let npawn = if self.pawn_ranks { PAWN_RANKS.len() } else { 1 };
+        let mut x = vec![0.0; 1 + npawn + PIECES.len()];
+        x[0] = 1.0;
+        for (row, squares) in p.board.squares.iter().enumerate() {
+            for square in squares {
+                let Full(piece) = *square else {
+                    continue;
+                };
+                let sign = if piece.color == p.on_move { 1.0 } else { -1.0 };
+                let k = match piece.rank {
+                    King => continue,
+                    Pawn if self.pawn_ranks => {
+                        let rank = match piece.color {
+                            White => row + 1,
+                            Black => NROWS - row,
+                        };
+                        let i = PAWN_RANKS.iter().position(|&r| r == rank);
+                        1 + i.expect("pawn on its first or last rank")
+                    }
+                    Pawn => 1,
+                    rank => 1 + npawn + PIECES.iter().position(|&r| r == rank).unwrap(),
+                };
+                x[k] += sign;
+            }
+        }
+        if self.mobility != Mobility::Ignored {
+            let own = p.board.movegen(p.on_move).len() as f64;
+            let theirs = p.board.movegen(p.on_move.opponent()).len() as f64;
+            match self.mobility {
+                Mobility::Difference => x.push(own - theirs),
+                _ => x.extend([own, theirs]),
+            }
+        }
+        x
+    }
 }
 
 /// Weighted mean cross-entropy of the fitted model on the
@@ -81,56 +147,69 @@ fn bits(obs: &[GameObs], w: &[f64]) -> f64 {
     total / weight / LN_2
 }
 
-/// The results of fitting both models to some games.
+/// The results of fitting each model to some games.
 struct Fits {
-    /// The flat model's values, in flat pawns.
-    flat: Vec<f64>,
-    /// The ranked model's values, in flat pawns.
-    ranked: Vec<f64>,
-    /// The ranked model's improvement in fit, in bits. Each
-    /// game has total weight one, so this is in bits of
-    /// game-sized evidence.
-    gain: f64,
+    /// Each model's values, in the first model's pawns.
+    values: Vec<Vec<f64>>,
+    /// Each model's improvement in fit over the first, in
+    /// bits. Each game has total weight one, so this is in
+    /// bits of game-sized evidence.
+    gains: Vec<f64>,
 }
 
-/// Fit both models to the observations of some games.
-fn fit_both(flat: &[GameObs], ranked: &[GameObs]) -> Fits {
-    let (wf, _) = fit_logistic(flat, &[1e-6; NFLAT]);
-    let (wr, _) = fit_logistic(ranked, &[1e-6; NRANKED]);
-    let pawn = wf[1];
-    let weight: f64 = flat.iter().map(|o| o.count).sum();
+/// Fit each model to its observations of some games. The
+/// first model must have a single pawn surplus as its second
+/// feature: its pawn is the unit of value.
+fn fit_all(obs: &[Vec<GameObs>]) -> Fits {
+    let weight: f64 = obs[0].iter().map(|o| o.count).sum();
+    let fits: Vec<(Vec<f64>, f64)> = obs
+        .iter()
+        .map(|o| {
+            let (w, _) = fit_logistic(o, &vec![1e-6; o[0].x.len()]);
+            let b = bits(o, &w);
+            (w, b)
+        })
+        .collect();
+    let pawn = fits[0].0[1];
     Fits {
-        flat: wf.iter().map(|w| w / pawn).collect(),
-        ranked: wr.iter().map(|w| w / pawn).collect(),
-        gain: (bits(flat, &wf) - bits(ranked, &wr)) * weight,
+        values: fits
+            .iter()
+            .map(|(w, _)| w.iter().map(|v| v / pawn).collect())
+            .collect(),
+        gains: fits.iter().map(|(_, b)| (fits[0].1 - b) * weight).collect(),
     }
 }
 
-/// Fit the flat and the ranked models to the chosen
-/// positions of the given traces, and report both, with
-/// bootstrap standard deviations over `rounds` resamplings
-/// of the games if `rounds` is more than 1.
-pub fn run_pawn_ranks(
+/// Fit the models to the chosen positions of the given
+/// traces, and report them, with bootstrap standard
+/// deviations over `rounds` resamplings of the games if
+/// `rounds` is more than 1. The first model is the
+/// reference: see `fit_all()`.
+pub fn run_models(
     paths: &[PathBuf],
     selection: &Selection,
     rounds: usize,
+    models: &[Model],
 ) -> anyhow::Result<()> {
     let (games, chosen) = choose_positions(paths, selection)?;
-    let observe = |ranked: bool| -> Vec<Vec<GameObs>> {
-        chosen
-            .iter()
-            .map(|game| {
-                game.iter()
-                    .map(|(p, weight)| GameObs {
-                        x: features(p, ranked),
-                        score: p.score,
-                        count: *weight,
-                    })
-                    .collect()
-            })
-            .collect()
-    };
-    let (flat, ranked) = (observe(false), observe(true));
+    // For each model, each game's observations.
+    let per_game: Vec<Vec<Vec<GameObs>>> = models
+        .iter()
+        .map(|model| {
+            chosen
+                .iter()
+                .map(|game| {
+                    game.iter()
+                        .map(|(p, weight)| GameObs {
+                            x: model.features(p),
+                            score: p.score,
+                            count: *weight,
+                        })
+                        .collect()
+                })
+                .collect()
+        })
+        .collect();
     let npositions: usize = chosen.iter().map(Vec::len).sum();
     println!(
         "{} games; {} positions from {} games, {}",
@@ -139,15 +218,14 @@ pub fn run_pawn_ranks(
         chosen.len(),
         selection.describe(),
     );
-    let Fits {
-        flat: vf,
-        ranked: vr,
-        gain,
-    } = fit_both(&flat.concat(), &ranked.concat());
+    let fits = fit_all(&per_game.iter().map(|g| g.concat()).collect::<Vec<_>>());
 
-    let mut sd_flat = [f64::NAN; NFLAT];
-    let mut sd_ranked = [f64::NAN; NRANKED];
-    let mut sd_gain = f64::NAN;
+    let mut sds: Vec<Vec<f64>> = fits
+        .values
+        .iter()
+        .map(|v| vec![f64::NAN; v.len()])
+        .collect();
+    let mut gain_sds = vec![f64::NAN; models.len()];
     if rounds > 1 {
         let mut rng = fastrand::Rng::with_seed(0);
         let mut samples = Vec::with_capacity(rounds);
@@ -155,13 +233,11 @@ pub fn run_pawn_ranks(
             let picks: Vec<usize> = (0..chosen.len())
                 .map(|_| rng.usize(..chosen.len()))
                 .collect();
-            let resample = |per_game: &[Vec<GameObs>]| -> Vec<GameObs> {
-                picks
-                    .iter()
-                    .flat_map(|&g| per_game[g].iter().cloned())
-                    .collect()
-            };
-            samples.push(fit_both(&resample(&flat), &resample(&ranked)));
+            let obs: Vec<Vec<GameObs>> = per_game
+                .iter()
+                .map(|g| picks.iter().flat_map(|&i| g[i].iter().cloned()).collect())
+                .collect();
+            samples.push(fit_all(&obs));
         }
         let sd = |get: &dyn Fn(&Fits) -> f64| {
             let mean = samples.iter().map(get).sum::<f64>() / rounds as f64;
@@ -169,77 +245,59 @@ pub fn run_pawn_ranks(
                 samples.iter().map(|s| (get(s) - mean).powi(2)).sum::<f64>() / (rounds - 1) as f64;
             var.sqrt()
         };
-        for (i, d) in sd_flat.iter_mut().enumerate() {
-            *d = sd(&|s| s.flat[i]);
+        for (m, model_sds) in sds.iter_mut().enumerate() {
+            for (i, d) in model_sds.iter_mut().enumerate() {
+                *d = sd(&|s| s.values[m][i]);
+            }
         }
-        for (i, d) in sd_ranked.iter_mut().enumerate() {
-            *d = sd(&|s| s.ranked[i]);
+        for (m, d) in gain_sds.iter_mut().enumerate() {
+            *d = sd(&|s| s.gains[m]);
         }
-        sd_gain = sd(&|s| s.gain);
     }
 
     let show = |v: f64, sd: f64| {
         if sd.is_nan() {
-            format!("{:6.2}      ", v)
+            format!("{:>13.2}", v)
         } else {
-            format!("{:6.2} ± {:4.2}", v, sd)
+            format!("{:>13}", format!("{:.2} ± {:.2}", v, sd))
         }
     };
-    let piece_names: Vec<String> = PIECES.iter().map(|r| format!("{:?}", r)).collect();
     println!();
-    println!("Values in pawns of the flat model:");
-    println!(
-        "{:>7} {:>13} {:>13} {:>13} {:>13} {:>13} {:>13}",
-        "", "move", "pawn", piece_names[0], piece_names[1], piece_names[2], piece_names[3]
-    );
-    print!("{:>7}", "flat");
-    for i in 0..NFLAT {
-        print!(" {}", show(vf[i], sd_flat[i]));
-    }
-    println!();
-    println!(
-        "{:>7} {:>13} {:>13} {:>13} {:>13} {:>13} {:>13} {:>13} {:>13} {:>13}",
-        "",
-        "move",
-        "pawn 2",
-        "pawn 3",
-        "pawn 4",
-        "pawn 5",
-        piece_names[0],
-        piece_names[1],
-        piece_names[2],
-        piece_names[3]
-    );
-    print!("{:>7}", "ranked");
-    for i in 0..NRANKED {
-        print!(" {}", show(vr[i], sd_ranked[i]));
-    }
-    println!();
-    let mut counts = [0.0; 4];
-    for (p, weight) in chosen.iter().flatten() {
-        let x = features(p, true);
-        for (c, v) in counts.iter_mut().zip(&x[1..=4]) {
-            *c += weight * v.abs();
+    println!("Values in pawns of the {} model:", models[0].describe());
+    for (m, model) in models.iter().enumerate() {
+        print!("{:>22}", "");
+        for name in model.names() {
+            print!(" {:>13}", name);
         }
+        println!();
+        print!("{:>22}", model.describe());
+        for (v, sd) in fits.values[m].iter().zip(&sds[m]) {
+            print!(" {}", show(*v, *sd));
+        }
+        println!();
     }
-    let total: f64 = counts.iter().sum();
-    println!(
-        "{:>7} {:>13} {}",
-        "share",
-        "",
-        counts
-            .iter()
-            .map(|c| format!("{:>13.2}", c / total))
-            .collect::<Vec<_>>()
-            .join(" "),
-    );
     println!();
-    println!(
-        "Ranking pawns improves the fit by {:.1} ± {:.1} bits in all, \
-         {:.4} bits a game.",
-        gain,
-        sd_gain,
-        gain / chosen.len() as f64,
-    );
+    for (m, model) in models.iter().enumerate().skip(1) {
+        println!(
+            "{} improves the fit by {:.1} ± {:.1} bits in all, {:.4} bits a game.",
+            model.describe(),
+            fits.gains[m],
+            gain_sds[m],
+            fits.gains[m] / chosen.len() as f64,
+        );
+    }
+    if models.iter().any(|m| m.mobility != Mobility::Ignored) {
+        let (mut own, mut theirs, mut weight) = (0.0, 0.0, 0.0);
+        for (p, w) in chosen.iter().flatten() {
+            own += w * p.board.movegen(p.on_move).len() as f64;
+            theirs += w * p.board.movegen(p.on_move.opponent()).len() as f64;
+            weight += w;
+        }
+        println!(
+            "Mean legal moves: {:.1} for the side on move, {:.1} for its opponent.",
+            own / weight,
+            theirs / weight,
+        );
+    }
     Ok(())
 }

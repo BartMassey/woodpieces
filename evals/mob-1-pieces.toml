@@ -1,0 +1,15 @@
+# The piece values of mob-1.toml, without mobility, to
+# separate the effect of the piece values from that of
+# mobility. Material values of the pieces, in pawns.
+[pieces]
+pawn = 1.0
+knight = 2.41
+bishop = 2.75
+rook = 2.78
+queen = 6.26
+
+[pawns]
+advanced = 1.0
+
+[mobility]
+moves = 0.0

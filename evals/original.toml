@@ -11,3 +11,8 @@ queen = 6.0
 # Bonus for a pawn a step from promotion (default 1.0).
 [pawns]
 advanced = 0.0
+
+# Value of each legal move the side on move has beyond its
+# opponent's, at the leaves of the search (default 0.1).
+[mobility]
+moves = 0.0

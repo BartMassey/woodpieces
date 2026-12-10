@@ -1,0 +1,15 @@
+# The piece values of fit-1.toml, with the default bonus
+# for advanced pawns and no mobility. Material values of the
+# pieces, in pawns.
+[pieces]
+pawn = 1.0
+knight = 2.73
+bishop = 3.31
+rook = 3.22
+queen = 6.98
+
+[pawns]
+advanced = 1.0
+
+[mobility]
+moves = 0.0

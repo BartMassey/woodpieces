@@ -1,0 +1,19 @@
+# Fitted, with mobility, to the game results of every quiet
+# position with 6 to 12 pieces in 2,353 self-play games
+# (tune --mobility --quiet --pieces 6-12), each game
+# weighted once, then rescaled to make the pawn 1. The fit
+# gave 0.11 ± 0.02 flat pawns a legal move of difference;
+# 0.1 is the default. With the default bonus for advanced
+# pawns. Material values of the pieces, in pawns.
+[pieces]
+pawn = 1.0
+knight = 2.41
+bishop = 2.75
+rook = 2.78
+queen = 6.26
+
+[pawns]
+advanced = 1.0
+
+[mobility]
+moves = 0.1

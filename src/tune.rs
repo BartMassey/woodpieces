@@ -819,6 +819,12 @@ fn run() -> anyhow::Result<()> {
     );
     opts.optflag(
         "",
+        "mobility",
+        "with --traces, compare the fit with piece values only \
+         to fits that add each side's number of legal moves",
+    );
+    opts.optflag(
+        "",
         "players",
         "with --traces, fit a strength to each weights file \
          from the game results",
@@ -922,8 +928,25 @@ fn run() -> anyhow::Result<()> {
             Some(Ok(n)) => n,
             Some(Err(_)) => usage(&opts),
         };
+        use features::{Mobility, Model};
         if matches.opt_present("pawn-ranks") {
-            return features::run_pawn_ranks(&traces, &selection, bootstrap);
+            let ranked = Model {
+                pawn_ranks: true,
+                ..Model::FLAT
+            };
+            return features::run_models(&traces, &selection, bootstrap, &[Model::FLAT, ranked]);
+        }
+        if matches.opt_present("mobility") {
+            let with = |mobility| Model {
+                mobility,
+                ..Model::FLAT
+            };
+            let models = [
+                Model::FLAT,
+                with(Mobility::Difference),
+                with(Mobility::Each),
+            ];
+            return features::run_models(&traces, &selection, bootstrap, &models);
         }
         return run_traces(&traces, &selection, tablebase.as_deref(), bootstrap);
     }
