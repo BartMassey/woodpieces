@@ -3,13 +3,10 @@
 // Please see the file COPYING in the source
 // distribution of this software for license terms.
 
-//! Manage MiniChess boards. A board is represented as a
-//! two-dimensional array of squares in row-column order.
-//!
-//! For efficiency and convenience reasons, a MiniChess
-//! player `Posn` represents the board as a raw array rather
-//! than a `Board` structure. Conversions are offered here
-//! to avoid duplicate code.
+//! MiniChess pieces, board notation and symmetries.
+
+pub use super::pieceboard::Board;
+use crate::moves::Loc;
 
 use std::fmt;
 use std::str::FromStr;
@@ -248,20 +245,11 @@ impl FromStr for Piece {
 pub const NROWS: usize = 6;
 pub const NCOLS: usize = 5;
 
-/// Board array.
-pub type BoardArray = [[Square; NCOLS]; NROWS];
-
-/// Board structure.
-#[derive(Clone, PartialEq, Eq, Hash)]
-pub struct Board {
-    pub squares: BoardArray,
-}
-
 impl fmt::Display for Board {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        for rs in self.squares.iter().rev() {
-            for s in rs.iter() {
-                write!(f, "{}", s)?;
+        for r in (0..NROWS).rev() {
+            for c in 0..NCOLS {
+                write!(f, "{}", self.square(Loc { r, c }))?;
             }
             writeln!(f)?;
         }
@@ -273,10 +261,7 @@ impl FromStr for Board {
     type Err = DescriptionError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        // Get a blank board array.
-        let mut board = Board {
-            squares: [[Empty; NCOLS]; NROWS],
-        };
+        let mut board = Board::empty();
         // Split the board into rows.
         let mut rows = s.split('\n');
         // Process the board rows.
@@ -289,7 +274,16 @@ impl FromStr for Board {
             };
             c = 0;
             for s in row.chars() {
-                board.squares[NROWS - r - 1][c] = s.to_string().parse()?;
+                if c >= NCOLS {
+                    return Err(ErrBadBoardRow(row.into()));
+                }
+                board.set_square(
+                    Loc {
+                        r: NROWS - r - 1,
+                        c,
+                    },
+                    s.to_string().parse()?,
+                );
                 c += 1;
             }
             if c != NCOLS {
@@ -319,29 +313,24 @@ impl Board {
         board_str.parse().expect("invalid initial board")
     }
 
-    /// Return an empty board.
-    pub fn empty() -> Board {
-        Board {
-            squares: [[Empty; NCOLS]; NROWS],
-        }
-    }
-
     /// Return the board turned upside down with the piece
     /// colors swapped. The rules are symmetric under this
     /// transformation: a position has the same value as its
     /// flip with the other side on move.
     pub fn flip(&self) -> Board {
         let mut flipped = Board::empty();
-        for r in 0..NROWS {
-            for c in 0..NCOLS {
-                flipped.squares[NROWS - r - 1][c] = match self.squares[r][c] {
-                    Empty => Empty,
-                    Full(Piece { color, rank }) => Full(Piece {
-                        color: color.opponent(),
-                        rank,
-                    }),
-                };
-            }
+        for (loc, piece) in self.pieces() {
+            let dest = Loc {
+                r: NROWS - 1 - loc.r,
+                c: loc.c,
+            };
+            flipped.set_square(
+                dest,
+                Full(Piece {
+                    color: piece.color.opponent(),
+                    rank: piece.rank,
+                }),
+            );
         }
         flipped
     }
@@ -351,10 +340,12 @@ impl Board {
     /// has the same value as its mirror image.
     pub fn mirror(&self) -> Board {
         let mut mirrored = Board::empty();
-        for r in 0..NROWS {
-            for c in 0..NCOLS {
-                mirrored.squares[r][NCOLS - c - 1] = self.squares[r][c];
-            }
+        for (loc, piece) in self.pieces() {
+            let dest = Loc {
+                r: loc.r,
+                c: NCOLS - 1 - loc.c,
+            };
+            mirrored.set_square(dest, Full(piece));
         }
         mirrored
     }

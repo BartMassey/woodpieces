@@ -206,10 +206,10 @@ impl Player for IMCSPlayer {
                 if nwords != 2 {
                     report_fail!("malformed move report {}", resp)
                 };
-                if let Ok(opp_move) = FromStr::from_str(resp_words[1]) {
+                if let Some(opp_move) = posn.parse_move(resp_words[1]) {
                     NextMove(opp_move, None)
                 } else {
-                    report_fail!("malformed move {}", resp)
+                    report_fail!("illegal or malformed move {}", resp)
                 }
             }
             "=" => {

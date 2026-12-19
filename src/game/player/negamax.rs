@@ -233,7 +233,7 @@ impl NegamaxPlayer {
         // not useful, because there is no move there.
         if !top_level
             && let Some(ref ttable) = self.ttable
-            && let Some(value) = ttable.lookup(posn, (alpha, beta), depth)
+            && let Some(value) = ttable.lookup(posn.hash, (alpha, beta), depth)
         {
             return NegamaxValue(value);
         };
@@ -297,7 +297,7 @@ impl NegamaxPlayer {
         let nmoves = moves.len();
         if nmoves == 0 {
             if let Some(ref mut ttable) = self.ttable {
-                ttable.insert(posn, Loss(0), Exact, depth)
+                ttable.insert(posn.hash, Loss(0), Exact, depth)
             };
             if top_level {
                 return NegamaxMove(None, Loss(0));
@@ -320,7 +320,7 @@ impl NegamaxPlayer {
             let ttval = match self.ttable {
                 Some(ref ttable) if depth >= 2 => {
                     let (_, undo) = posn.make_move(&m);
-                    let ttval = ttable.guess(posn).map(|v| v.negate());
+                    let ttval = ttable.guess(posn.hash).map(|v| v.negate());
                     posn.unmake_move(&m, &undo);
                     ttval
                 }
@@ -400,7 +400,7 @@ impl NegamaxPlayer {
             } else {
                 Exact
             };
-            ttable.insert(posn, best_value, bound, depth)
+            ttable.insert(posn.hash, best_value, bound, depth)
         };
         // Report.
         if top_level {

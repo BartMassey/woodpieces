@@ -170,18 +170,7 @@ impl DiskTablebase {
 /// stops counting as soon as the answer is known, so it is
 /// quick for the crowded boards of most of a game.
 fn has_at_most(board: &Board, max: usize) -> bool {
-    let mut count = 0;
-    for row in &board.squares {
-        for square in row {
-            if *square != Empty {
-                count += 1;
-                if count > max {
-                    return false;
-                }
-            }
-        }
-    }
-    true
+    board.pieces().nth(max).is_none()
 }
 
 /// Number of plies left in the game, counting the one about

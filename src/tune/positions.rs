@@ -56,7 +56,7 @@ pub fn run_positions(paths: &[PathBuf], n: usize, (lo, hi): (usize, usize)) -> a
         let mut moves = Vec::new();
         let mut candidates = Vec::new();
         for text in game.moves.iter().take(hi) {
-            let Some(m) = posn.movegen().into_iter().find(|m| m.to_string() == *text) else {
+            let Some(m) = posn.parse_move(text) else {
                 break;
             };
             if posn.make_move(&m).0.is_some() {

@@ -413,14 +413,12 @@ impl Eval {
     /// value of its pieces less the value of its opponent's.
     pub fn material(&self, board: &Board, on_move: Color) -> f32 {
         let mut value = 0.0;
-        for (row, squares) in board.squares.iter().enumerate() {
-            for &square in squares {
-                let sv = self.square_value(square, row);
-                if square.color() == Some(on_move) {
-                    value += sv;
-                } else {
-                    value -= sv;
-                }
+        for (loc, piece) in board.pieces() {
+            let sv = self.square_value(Full(piece), loc.r);
+            if piece.color == on_move {
+                value += sv;
+            } else {
+                value -= sv;
             }
         }
         value
@@ -449,7 +447,7 @@ impl Eval {
         }
         let count = |estimate: Option<usize>, color: Color| match estimate {
             Some(n) if !self.exact_mobility => n,
-            _ => board.movegen(color).len(),
+            _ => board.move_count(color),
         };
         let own = count(estimates.0, on_move) as f32;
         let theirs = count(estimates.1, on_move.opponent()) as f32;
@@ -461,12 +459,12 @@ impl Eval {
     /// information `undo`. The move must not have captured a
     /// king.
     pub fn move_delta(&self, board: &Board, m: &Move, undo: &Undo) -> f32 {
-        if let Some(King) = undo.dest.rank() {
+        if let Some(King) = undo.dest().rank() {
             panic!("move delta for a king capture")
         };
-        let ((rs, _), (re, ce)) = m.coords();
-        self.square_value(board.squares[re][ce], re) - self.square_value(undo.source, rs)
-            + self.square_value(undo.dest, re)
+        self.square_value(board.square(m.end()), m.end().r)
+            - self.square_value(undo.source(), m.start().r)
+            + self.square_value(undo.dest(), m.end().r)
     }
 }
 

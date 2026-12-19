@@ -24,9 +24,6 @@
 //! bound.
 
 use crate::eval::*;
-#[cfg(test)]
-use crate::moves::*;
-use crate::posn::*;
 
 /// Base-2 logarithm of the number of ttable entries, or 0
 /// for no ttable. An entry takes 40 bytes, so the default
@@ -90,21 +87,21 @@ impl TTable {
         }
     }
 
-    fn compute_index(&self, posn: &Posn) -> usize {
+    fn compute_index(&self, hash: u64) -> usize {
         let mask = self.contents.len() - 1;
-        posn.hash as usize & mask
+        hash as usize & mask
     }
 
-    /// Save the result of searching `posn` to `depth`: its
-    /// value, and what kind of bound the value is.
-    pub fn insert(&mut self, posn: &Posn, value: PosnValue, bound: Bound, depth: usize) {
+    /// Store the value and bound found for this position
+    /// at the given search depth.
+    pub fn insert(&mut self, hash: u64, value: PosnValue, bound: Bound, depth: usize) {
         // Always save final positions.
         if !value.terminal() && depth <= 2 {
             return;
         }
-        let i = self.compute_index(posn);
+        let i = self.compute_index(hash);
         if let Some(ttentry) = self.contents[i]
-            && ttentry.hash == posn.hash
+            && ttentry.hash == hash
         {
             // Keep what we have if it reaches further, or
             // as far but exactly.
@@ -115,26 +112,26 @@ impl TTable {
             }
         }
         self.contents[i] = Some(TTEntry {
-            hash: posn.hash,
+            hash,
             value,
             bound,
             depth,
         });
     }
 
-    /// If `posn` was searched at least to `depth`, and the
-    /// result settles its value for a search with window
+    /// If this position was searched at least to `depth`
+    /// and the result settles its value for a search with window
     /// `(alpha, beta)`, return the result. That is, return
     /// an exact value, a lower bound at or above `beta`
     /// (the search would cut off), or an upper bound at or
     /// below `alpha` (no move here could reach `alpha`).
     pub fn lookup(
         &self,
-        posn: &Posn,
+        hash: u64,
         (alpha, beta): (PosnValue, PosnValue),
         depth: usize,
     ) -> Option<PosnValue> {
-        let ttentry = self.entry(posn)?;
+        let ttentry = self.entry(hash)?;
         if ttentry.depth < depth {
             return None;
         }
@@ -146,34 +143,27 @@ impl TTable {
         }
     }
 
-    /// The stored value for `posn`, if any, whatever its
+    /// The stored value for `hash`, if any, whatever its
     /// depth and bound: a guess, good for ordering moves.
-    pub fn guess(&self, posn: &Posn) -> Option<PosnValue> {
-        self.entry(posn).map(|ttentry| ttentry.value)
+    pub fn guess(&self, hash: u64) -> Option<PosnValue> {
+        self.entry(hash).map(|ttentry| ttentry.value)
     }
 
-    /// The entry for `posn`, if there is one.
-    fn entry(&self, posn: &Posn) -> Option<&TTEntry> {
-        let i = self.compute_index(posn);
+    /// The entry for `hash`, if there is one.
+    fn entry(&self, hash: u64) -> Option<&TTEntry> {
+        let i = self.compute_index(hash);
         self.contents[i]
             .as_ref()
-            .filter(|ttentry| ttentry.hash == posn.hash)
+            .filter(|ttentry| ttentry.hash == hash)
     }
 }
 
-// Just a basic sanity check on a single position.
 #[test]
 fn check_ttable_ops() {
-    let posn_str = "1 W\n\
-       kqbnr\n\
-       pppPp\n\
-       .....\n\
-       .....\n\
-       PPP.P\n\
-       RNBQK\n";
-    let mut posn: Posn = posn_str.parse().expect("invalid test position");
-    unsafe { TTABLE_LG_SIZE = 20 };
-    let mut ttable = TTable::empty();
+    let hash = 17;
+    let mut ttable = TTable {
+        contents: vec![None; 16],
+    };
     let value = Playing(0.0);
     let below = Playing(-1.0);
     let above = Playing(1.0);
@@ -181,38 +171,38 @@ fn check_ttable_ops() {
 
     // An exact value settles any window, but only for
     // searches no deeper than it.
-    ttable.insert(&posn, value, Exact, 9);
-    assert!(ttable.lookup(&posn, open, 9) == Some(value));
-    assert!(ttable.lookup(&posn, (above, Win(0)), 8) == Some(value));
-    assert!(ttable.lookup(&posn, open, 10).is_none());
-    assert!(ttable.guess(&posn) == Some(value));
+    ttable.insert(hash, value, Exact, 9);
+    assert!(ttable.lookup(hash, open, 9) == Some(value));
+    assert!(ttable.lookup(hash, (above, Win(0)), 8) == Some(value));
+    assert!(ttable.lookup(hash, open, 10).is_none());
+    assert!(ttable.guess(hash) == Some(value));
     // A shallower search does not replace it.
-    ttable.insert(&posn, above, Exact, 8);
-    assert!(ttable.lookup(&posn, open, 9) == Some(value));
+    ttable.insert(hash, above, Exact, 8);
+    assert!(ttable.lookup(hash, open, 9) == Some(value));
     // Nor does a bound from a search of the same depth.
-    ttable.insert(&posn, above, Lower, 9);
-    assert!(ttable.lookup(&posn, open, 9) == Some(value));
+    ttable.insert(hash, above, Lower, 9);
+    assert!(ttable.lookup(hash, open, 9) == Some(value));
 
     // A lower bound settles only windows it cuts off.
-    ttable.insert(&posn, value, Lower, 10);
-    assert!(ttable.lookup(&posn, (Loss(0), value), 10) == Some(value));
-    assert!(ttable.lookup(&posn, (Loss(0), below), 10) == Some(value));
-    assert!(ttable.lookup(&posn, (Loss(0), above), 10).is_none());
+    ttable.insert(hash, value, Lower, 10);
+    assert!(ttable.lookup(hash, (Loss(0), value), 10) == Some(value));
+    assert!(ttable.lookup(hash, (Loss(0), below), 10) == Some(value));
+    assert!(ttable.lookup(hash, (Loss(0), above), 10).is_none());
 
     // An upper bound settles only windows it fails below.
-    ttable.insert(&posn, value, Upper, 11);
-    assert!(ttable.lookup(&posn, (value, Win(0)), 11) == Some(value));
-    assert!(ttable.lookup(&posn, (above, Win(0)), 11) == Some(value));
-    assert!(ttable.lookup(&posn, (below, Win(0)), 11).is_none());
+    ttable.insert(hash, value, Upper, 11);
+    assert!(ttable.lookup(hash, (value, Win(0)), 11) == Some(value));
+    assert!(ttable.lookup(hash, (above, Win(0)), 11) == Some(value));
+    assert!(ttable.lookup(hash, (below, Win(0)), 11).is_none());
 
     // Shallow searches are not saved, except final values.
-    let mut other: Posn = posn_str.parse().expect("invalid test position");
-    let capture: Move = "d5-e6".parse().expect("invalid test move");
-    let _ = other.make_move(&capture);
-    ttable.insert(&other, value, Exact, 2);
-    assert!(ttable.guess(&other).is_none());
-    ttable.insert(&other, Win(3), Exact, 2);
-    assert!(ttable.guess(&other) == Some(Win(3)));
-    let _ = posn.make_move(&capture);
-    assert!(posn.hash == other.hash);
+    let other = hash + 16;
+    // A different hash in the same slot is a miss.
+    assert!(ttable.guess(other).is_none());
+    ttable.insert(other, value, Exact, 2);
+    assert!(ttable.guess(other).is_none());
+    assert!(ttable.guess(hash) == Some(value));
+    ttable.insert(other, Win(3), Exact, 2);
+    assert!(ttable.guess(other) == Some(Win(3)));
+    assert!(ttable.guess(hash).is_none());
 }

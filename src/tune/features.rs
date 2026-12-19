@@ -100,31 +100,27 @@ impl Model {
         let npawn = if self.pawn_ranks { PAWN_RANKS.len() } else { 1 };
         let mut x = vec![0.0; 1 + npawn + PIECES.len()];
         x[0] = 1.0;
-        for (row, squares) in p.board.squares.iter().enumerate() {
-            for square in squares {
-                let Full(piece) = *square else {
-                    continue;
-                };
-                let sign = if piece.color == p.on_move { 1.0 } else { -1.0 };
-                let k = match piece.rank {
-                    King => continue,
-                    Pawn if self.pawn_ranks => {
-                        let rank = match piece.color {
-                            White => row + 1,
-                            Black => NROWS - row,
-                        };
-                        let i = PAWN_RANKS.iter().position(|&r| r == rank);
-                        1 + i.expect("pawn on its first or last rank")
-                    }
-                    Pawn => 1,
-                    rank => 1 + npawn + PIECES.iter().position(|&r| r == rank).unwrap(),
-                };
-                x[k] += sign;
-            }
+        for (loc, piece) in p.board.pieces() {
+            let row = loc.r;
+            let sign = if piece.color == p.on_move { 1.0 } else { -1.0 };
+            let k = match piece.rank {
+                King => continue,
+                Pawn if self.pawn_ranks => {
+                    let rank = match piece.color {
+                        White => row + 1,
+                        Black => NROWS - row,
+                    };
+                    let i = PAWN_RANKS.iter().position(|&r| r == rank);
+                    1 + i.expect("pawn on its first or last rank")
+                }
+                Pawn => 1,
+                rank => 1 + npawn + PIECES.iter().position(|&r| r == rank).unwrap(),
+            };
+            x[k] += sign;
         }
         if self.mobility != Mobility::Ignored {
-            let own = p.board.movegen(p.on_move).len() as f64;
-            let theirs = p.board.movegen(p.on_move.opponent()).len() as f64;
+            let own = p.board.move_count(p.on_move) as f64;
+            let theirs = p.board.move_count(p.on_move.opponent()) as f64;
             match self.mobility {
                 Mobility::Difference => x.push(own - theirs),
                 _ => x.extend([own, theirs]),
@@ -289,8 +285,8 @@ pub fn run_models(
     if models.iter().any(|m| m.mobility != Mobility::Ignored) {
         let (mut own, mut theirs, mut weight) = (0.0, 0.0, 0.0);
         for (p, w) in chosen.iter().flatten() {
-            own += w * p.board.movegen(p.on_move).len() as f64;
-            theirs += w * p.board.movegen(p.on_move.opponent()).len() as f64;
+            own += w * p.board.move_count(p.on_move) as f64;
+            theirs += w * p.board.move_count(p.on_move.opponent()) as f64;
             weight += w;
         }
         println!(

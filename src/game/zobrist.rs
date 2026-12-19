@@ -313,45 +313,16 @@ const ZOBRIST_TABLE: ZobristTable = [
 /// We also need a Zobrist key for hashing a position, which includes side-on-move.
 const ZOBRIST_SIDE_BLACK: u64 = 0xb18a_5ac0_dd0f_8d93;
 
+/// The key for one piece on one square.
+fn piece_hash(loc: Loc, piece: Piece) -> u64 {
+    ZOBRIST_TABLE[loc.r][loc.c][piece.rank as usize][piece.color as usize]
+}
+
 impl Board {
     /// Compute the Zobrist hash of a board.
     pub fn zobrist_hash(&self) -> u64 {
-        #![allow(clippy::needless_range_loop)]
-        let mut h = 0u64;
-        for r in 0..NROWS {
-            for c in 0..NCOLS {
-                match self.squares[r][c] {
-                    Empty => (),
-                    Full(piece) => {
-                        let p = piece.rank as usize;
-                        let s = piece.color as usize;
-                        h ^= ZOBRIST_TABLE[r][c][p][s]
-                    }
-                }
-            }
-        }
-        h
-    }
-
-    /// Adjust the given Zobrist hash to reflect a move on the board.
-    pub fn zobrist_move_hash(&self, h: u64, old_loc: &Loc, new_loc: &Loc, dest: Square) -> u64 {
-        let z_piece = |loc: &Loc, piece: Piece| {
-            let p = piece.rank as usize;
-            let s = piece.color as usize;
-            ZOBRIST_TABLE[loc.r][loc.c][p][s]
-        };
-        let z_square = |loc: &Loc| match self.squares[loc.r][loc.c] {
-            Empty => 0,
-            Full(piece) => z_piece(loc, piece),
-        };
-        let old_source_hash = z_square(old_loc);
-        let new_source_hash = z_square(new_loc);
-        let new_dest_hash = if let Full(dest_piece) = dest {
-            z_piece(new_loc, dest_piece)
-        } else {
-            panic!("no ending piece for move hashing")
-        };
-        h ^ old_source_hash ^ new_source_hash ^ new_dest_hash
+        self.pieces()
+            .fold(0, |h, (loc, piece)| h ^ piece_hash(loc, piece))
     }
 }
 
@@ -365,9 +336,19 @@ impl Posn {
         }
     }
 
-    /// Adjust the given Zobrist hash to reflect a change of side.
-    pub fn zobrist_side_change_hash(&self, h: u64) -> u64 {
-        h ^ ZOBRIST_SIDE_BLACK
+    /// Compute the child hash without changing the position.
+    /// Requires a current position hash and a legal move.
+    pub fn hash_after(&self, m: &Move) -> u64 {
+        let square_hash = |loc, square| match square {
+            Empty => 0,
+            Full(piece) => piece_hash(loc, piece),
+        };
+        let source = self.board.square(m.start());
+        self.hash
+            ^ square_hash(m.start(), source)
+            ^ square_hash(m.end(), self.board.square(m.end()))
+            ^ square_hash(m.end(), m.destination(source))
+            ^ ZOBRIST_SIDE_BLACK
     }
 }
 
@@ -401,18 +382,7 @@ fn check_incremental_hash() {
        PPP.P\n\
        RNBQK\n";
     let mut posn: Posn = posn_str.parse().expect("invalid test position");
-    let start_hash = posn.zobrist_hash();
-    let capture: Move = "d5-e6".parse().expect("invalid test move");
-    let white_queen = Full(Piece {
-        rank: Queen,
-        color: White,
-    });
-    let move_hash =
-        posn.board
-            .zobrist_move_hash(start_hash, &capture.start, &capture.end, white_queen);
-    let end_hash = posn.zobrist_side_change_hash(move_hash);
+    let capture = posn.parse_move("d5-e6").expect("invalid test move");
     let _ = posn.make_move(&capture);
-    let ref_hash = posn.zobrist_hash();
-    assert!(end_hash == ref_hash);
-    assert!(posn.hash == ref_hash);
+    assert_eq!(posn.hash, posn.zobrist_hash());
 }

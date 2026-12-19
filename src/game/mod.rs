@@ -10,6 +10,7 @@ pub mod display;
 pub mod board;
 pub mod eval;
 pub mod moves;
+mod pieceboard;
 pub mod player;
 pub mod posn;
 pub mod tablebase;

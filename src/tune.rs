@@ -508,7 +508,7 @@ fn replay(game: &TraceGame) -> anyhow::Result<Vec<GamePosition>> {
             quiet: is_quiet(&posn),
         });
         let side = posn.on_move;
-        let Some(m) = posn.movegen().into_iter().find(|m| m.to_string() == *text) else {
+        let Some(m) = posn.parse_move(text) else {
             bail!("illegal move {} at ply {}", text, ply + 1);
         };
         match posn.make_move(&m).0 {

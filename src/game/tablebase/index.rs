@@ -45,6 +45,7 @@
 //! mixed-radix number, the first group most significant.
 
 use crate::board::*;
+use crate::moves::Loc;
 use crate::tablebase::Material;
 
 /// Number of squares on the board.
@@ -180,12 +181,8 @@ impl TableIndex {
     pub fn index(&self, board: &Board) -> usize {
         // Where each piece stands, as square bit masks.
         let mut squares = [[0u32; NRANKS]; NCOLORS];
-        for r in 0..NROWS {
-            for c in 0..NCOLS {
-                if let Full(piece) = board.squares[r][c] {
-                    squares[piece.color as usize][piece.rank as usize] |= 1 << square(r, c);
-                }
-            }
+        for (loc, piece) in board.pieces() {
+            squares[piece.color as usize][piece.rank as usize] |= 1 << square(loc.r, loc.c);
         }
 
         let mut occupied = 0;
@@ -244,7 +241,13 @@ impl TableIndex {
                 }
                 left -= binomial(a, i);
                 let s = nth_bit(free, a);
-                board.squares[s / NCOLS][s % NCOLS] = Full(group.piece);
+                board.set_square(
+                    Loc {
+                        r: s / NCOLS,
+                        c: s % NCOLS,
+                    },
+                    Full(group.piece),
+                );
                 occupied |= 1 << s;
             }
         }

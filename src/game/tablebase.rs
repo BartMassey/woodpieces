@@ -99,12 +99,8 @@ impl Material {
     /// The material on the given board.
     pub fn of(board: &Board) -> Material {
         let mut material = Material::empty();
-        for row in &board.squares {
-            for square in row {
-                if let Full(piece) = *square {
-                    material.add(piece);
-                }
-            }
+        for (_, piece) in board.pieces() {
+            material.add(piece);
         }
         material
     }
@@ -310,17 +306,19 @@ pub fn place_all(material: Material) -> Vec<Board> {
         };
         for square in min_square..NROWS * NCOLS {
             let (r, c) = (square / NCOLS, square % NCOLS);
-            if board.squares[r][c] != Empty || (piece.rank == Pawn && (r == 0 || r == NROWS - 1)) {
+            if board.square(Loc { r, c }) != Empty
+                || (piece.rank == Pawn && (r == 0 || r == NROWS - 1))
+            {
                 continue;
             }
-            board.squares[r][c] = Full(piece);
+            board.set_square(Loc { r, c }, Full(piece));
             let next_min = if rest.first() == Some(&piece) {
                 square + 1
             } else {
                 0
             };
             place(board, rest, next_min, boards);
-            board.squares[r][c] = Empty;
+            board.set_square(Loc { r, c }, Empty);
         }
     }
 
@@ -821,13 +819,10 @@ impl Tablebase {
 
     /// Classify the move `m` by `on_move` on `board`.
     fn classify(&self, board: &Board, on_move: Color, m: &Move) -> Child {
-        let ((rs, cs), (re, ce)) = m.coords();
-        let target = board.squares[re][ce];
-        if target.rank() == Some(King) {
+        if board.square(m.end()).rank() == Some(King) {
             return Child::Outside(Loss(0));
         }
-        let promotes = board.squares[rs][cs].rank() == Some(Pawn) && (re == 0 || re == NROWS - 1);
-        if target == Empty && !promotes {
+        if !board.changes_material(m) {
             return Child::Inside;
         }
         let mut child = board.clone();
@@ -993,7 +988,7 @@ impl Tablebase {
             let board = table.index.position(i);
             let mut expected = None;
             for m in board.movegen(on_move) {
-                let value = if board.squares[m.end.r][m.end.c].rank() == Some(King) {
+                let value = if board.square(m.end()).rank() == Some(King) {
                     Win(1)
                 } else {
                     let mut child = board.clone();
@@ -1221,9 +1216,9 @@ mod tests {
     #[test]
     fn unmoves_invert_moves() {
         let in_table = |board: &Board, m: &Move| {
-            let piece = board.squares[m.start.r][m.start.c];
-            let promotes = piece.rank() == Some(Pawn) && (m.end.r == 0 || m.end.r == NROWS - 1);
-            board.squares[m.end.r][m.end.c] == Empty && !promotes
+            let piece = board.square(m.start());
+            let promotes = piece.rank() == Some(Pawn) && (m.end().r == 0 || m.end().r == NROWS - 1);
+            board.square(m.end()) == Empty && !promotes
         };
         for extra in ["Q", "R", "B", "N", "P", "q", "r", "b", "n", "p"] {
             for board in place_all(material(extra)) {
@@ -1267,14 +1262,10 @@ mod tests {
         let mut tb = Tablebase::new();
         tb.build(material("Kk")).unwrap();
         for board in place_all(material("Kk")) {
-            let mut kings = Vec::new();
-            for r in 0..NROWS {
-                for c in 0..NCOLS {
-                    if board.squares[r][c] != Empty {
-                        kings.push((r as isize, c as isize));
-                    }
-                }
-            }
+            let kings: Vec<_> = board
+                .pieces()
+                .map(|(loc, _)| (loc.r as isize, loc.c as isize))
+                .collect();
             let (dr, dc) = (kings[0].0 - kings[1].0, kings[0].1 - kings[1].1);
             if dr.abs() <= 1 && dc.abs() <= 1 {
                 for on_move in [White, Black] {

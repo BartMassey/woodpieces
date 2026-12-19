@@ -75,12 +75,7 @@ impl Posn {
             on_move,
             board: (*board).clone(),
             hash: 0,
-            npieces: board
-                .squares
-                .iter()
-                .flatten()
-                .filter(|&&s| s != Empty)
-                .count(),
+            npieces: board.piece_count(),
         };
         posn.hash = if unsafe { USE_HASH } {
             posn.zobrist_hash()
