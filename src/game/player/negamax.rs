@@ -88,14 +88,35 @@ fn one_ply_shorter(bound: PosnValue) -> PosnValue {
     }
 }
 
+/// Compute each part of the sort key once per move. In
+/// particular, decoding bitboard squares into file and row
+/// on every comparison is expensive when most moves tie.
+struct KeyedMove {
+    guess: Option<PosnValue>,
+    tactical: bool,
+    algebraic: u16,
+    m: Move,
+}
+
+impl KeyedMove {
+    fn new(board: &Board, m: Move, guess: Option<PosnValue>) -> Self {
+        Self {
+            guess,
+            tactical: board.changes_material(&m),
+            algebraic: m.algebraic_key(),
+            m,
+        }
+    }
+}
+
 /// Search the best transposition table guesses first. For
 /// equal guesses (including two missing entries), try captures
 /// and promotions before quiet moves.
-fn sort_moves(keyed: &mut [(Option<PosnValue>, bool, Move)], shuffled: bool) {
+fn sort_moves(keyed: &mut [KeyedMove], shuffled: bool) {
     if shuffled {
         // A stable sort preserves the deliberate shuffle among
         // ties. A coordinate tiebreaker would undo it.
-        keyed.sort_by_key(|&(ttval, tactical, _)| Reverse((ttval, tactical)));
+        keyed.sort_by_key(|k| Reverse((k.guess, k.tactical)));
     } else {
         // Different board representations can generate the same
         // moves in different orders. Letting that order break
@@ -103,9 +124,7 @@ fn sort_moves(keyed: &mut [(Option<PosnValue>, bool, Move)], shuffled: bool) {
         // of work in a fixed-depth comparison. Start and end
         // uniquely identify a legal move, so stability is
         // unnecessary once we include them in the key.
-        keyed.sort_unstable_by_key(|&(ttval, tactical, ref m)| {
-            (Reverse((ttval, tactical)), m.algebraic_key())
-        });
+        keyed.sort_unstable_by_key(|k| (Reverse((k.guess, k.tactical)), k.algebraic));
     }
 }
 
@@ -340,16 +359,15 @@ impl NegamaxPlayer {
         // on move there, so a move's value for us is its negation.
         let mut keyed = Vec::with_capacity(moves.len());
         for m in moves {
-            let ttval = match self.ttable {
+            let guess = match self.ttable {
                 Some(ref ttable) if depth >= 2 => {
-                    let (_, undo) = posn.make_move(&m);
-                    let ttval = ttable.guess(posn.hash).map(|v| v.negate());
-                    posn.unmake_move(&m, &undo);
-                    ttval
+                    // Only the child's hash is needed for ordering.
+                    // A cutoff may spare us making this move at all.
+                    ttable.guess(posn.hash_after(&m)).map(|v| v.negate())
                 }
                 _ => None,
             };
-            keyed.push((ttval, posn.board.changes_material(&m), m));
+            keyed.push(KeyedMove::new(&posn.board, m, guess));
         }
         sort_moves(&mut keyed, shuffle);
         // Late move pruning: past the limit, non-captures are
@@ -368,7 +386,7 @@ impl NegamaxPlayer {
         let (move_alpha, move_beta) = (one_ply_shorter(alpha), one_ply_shorter(beta));
         let mut best_value = Loss(0);
         let mut best_move = None;
-        for (_, tactical, m) in keyed {
+        for KeyedMove { tactical, m, .. } in keyed {
             if !tactical {
                 if let Some(limit) = late_limit
                     && quiet_searched >= limit
@@ -463,19 +481,15 @@ mod tests {
             .parse()
             .unwrap();
         let mut moves = [
-            (None, false, posn.parse_move("b1-c3").unwrap()),
-            (None, true, posn.parse_move("e5-d6").unwrap()),
-            (None, false, posn.parse_move("a2-a3").unwrap()),
-            (Some(Draw), false, posn.parse_move("d2-d3").unwrap()),
-            (None, false, posn.parse_move("b1-a3").unwrap()),
-            (Some(Win(3)), false, posn.parse_move("e2-e3").unwrap()),
-        ];
-        let names = |moves: &[(Option<PosnValue>, bool, Move)]| {
-            moves
-                .iter()
-                .map(|(_, _, m)| m.to_string())
-                .collect::<Vec<_>>()
-        };
+            ("b1-c3", None),
+            ("e5-d6", None),
+            ("a2-a3", None),
+            ("d2-d3", Some(Draw)),
+            ("b1-a3", None),
+            ("e2-e3", Some(Win(3))),
+        ]
+        .map(|(name, guess)| KeyedMove::new(&posn.board, posn.parse_move(name).unwrap(), guess));
+        let names = |moves: &[KeyedMove]| moves.iter().map(|k| k.m.to_string()).collect::<Vec<_>>();
         sort_moves(&mut moves, true);
         assert_eq!(
             names(&moves),

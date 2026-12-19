@@ -91,10 +91,13 @@ impl fmt::Display for Move {
 }
 
 impl Move {
-    /// Order by source and then destination, each file first.
-    /// This key is independent of the move's storage layout.
-    pub fn algebraic_key(&self) -> (Loc, Loc) {
-        (self.start(), self.end())
+    /// Number squares in algebraic order (a1 through a6,
+    /// then b1 through b6, etc.). Treat source and destination
+    /// as two base-30 digits, so a single integer comparison
+    /// orders moves just like their printed names.
+    pub fn algebraic_key(&self) -> u16 {
+        let index = |at: Loc| at.c * NROWS + at.r;
+        (index(self.start()) * (NROWS * NCOLS) + index(self.end())) as u16
     }
 
     /// Contents of the destination after any promotion.
@@ -164,10 +167,10 @@ impl Posn {
     /// as which piece it captures.
     pub fn parse_move(&self, text: &str) -> Option<Move> {
         let (start, end) = text.split_once('-')?;
-        let key = (start.parse().ok()?, end.parse().ok()?);
+        let coords = (start.parse().ok()?, end.parse().ok()?);
         self.movegen()
             .into_iter()
-            .find(|m| m.algebraic_key() == key)
+            .find(|m| (m.start(), m.end()) == coords)
     }
 
     /// Apply the given move to the position. Return how the
