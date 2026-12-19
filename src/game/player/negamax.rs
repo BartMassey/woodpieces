@@ -88,6 +88,27 @@ fn one_ply_shorter(bound: PosnValue) -> PosnValue {
     }
 }
 
+/// Search the best transposition table guesses first. For
+/// equal guesses (including two missing entries), try captures
+/// and promotions before quiet moves.
+fn sort_moves(keyed: &mut [(Option<PosnValue>, bool, Move)], shuffled: bool) {
+    if shuffled {
+        // A stable sort preserves the deliberate shuffle among
+        // ties. A coordinate tiebreaker would undo it.
+        keyed.sort_by_key(|&(ttval, tactical, _)| Reverse((ttval, tactical)));
+    } else {
+        // Different board representations can generate the same
+        // moves in different orders. Letting that order break
+        // ties changes alpha-beta cutoffs and thus the amount
+        // of work in a fixed-depth comparison. Start and end
+        // uniquely identify a legal move, so stability is
+        // unnecessary once we include them in the key.
+        keyed.sort_unstable_by_key(|&(ttval, tactical, ref m)| {
+            (Reverse((ttval, tactical)), m.algebraic_key())
+        });
+    }
+}
+
 /// Negamax returns a move at top-level and a position value
 /// everywhere else.
 #[derive(Clone, Copy)]
@@ -165,7 +186,12 @@ impl NegamaxPlayer {
             };
             posn.unmake_move(&m, &undo);
             let value = value?;
-            if best.is_none_or(|(_, b)| value > b) {
+            // Table play bypasses the search sort and shuffle.
+            // Break equal wins or losses in the same algebraic
+            // order as an unshuffled search.
+            if best.as_ref().is_none_or(|(other, b)| {
+                value > *b || (value == *b && m.algebraic_key() < other.algebraic_key())
+            }) {
                 best = Some((m, value));
             }
         }
@@ -305,16 +331,13 @@ impl NegamaxPlayer {
                 return NegamaxValue(Loss(0));
             };
         };
-        // Maybe shuffle the moves.
-        if (unsafe { SHUFFLE_TOP } && top_level) || (unsafe { SHUFFLE_MOVES } && self.ab) {
+        let shuffle =
+            (unsafe { SHUFFLE_TOP } && top_level) || (unsafe { SHUFFLE_MOVES } && self.ab);
+        if shuffle {
             fastrand::shuffle(&mut moves);
-        };
-        // Order the moves: those with ttable entries first,
-        // best for us first, then captures and promotions,
-        // then the rest. An entry holds the child's value for
-        // the opponent, on move there, so a move's value for
-        // us is its negation. The sort is stable, so moves
-        // that tie keep their order.
+        }
+        // An entry holds the child's value for the opponent,
+        // on move there, so a move's value for us is its negation.
         let mut keyed = Vec::with_capacity(moves.len());
         for m in moves {
             let ttval = match self.ttable {
@@ -328,7 +351,7 @@ impl NegamaxPlayer {
             };
             keyed.push((ttval, posn.board.changes_material(&m), m));
         }
-        keyed.sort_by_key(|&(ttval, tactical, _)| Reverse((ttval, tactical)));
+        sort_moves(&mut keyed, shuffle);
         // Late move pruning: past the limit, non-captures are
         // skipped, except while every move searched loses,
         // since then a skipped move might be the one that
@@ -432,6 +455,38 @@ impl Player for NegamaxPlayer {
 mod tests {
     use super::*;
 
+    #[test]
+    fn move_order_breaks_only_unshuffled_ties() {
+        // The three quiet moves tie on both search keys.
+        // Two of them even have the same starting square.
+        let mut moves = [
+            (None, false, "b1-c3".parse().unwrap()),
+            (None, true, "e5-d6".parse().unwrap()),
+            (None, false, "a2-a3".parse().unwrap()),
+            (Some(Draw), false, "d2-d3".parse().unwrap()),
+            (None, false, "b1-a3".parse().unwrap()),
+            (Some(Win(3)), false, "e2-e3".parse().unwrap()),
+        ];
+        let names = |moves: &[(Option<PosnValue>, bool, Move)]| {
+            moves
+                .iter()
+                .map(|(_, _, m)| m.to_string())
+                .collect::<Vec<_>>()
+        };
+        sort_moves(&mut moves, true);
+        assert_eq!(
+            names(&moves),
+            ["e2-e3", "d2-d3", "e5-d6", "b1-c3", "a2-a3", "b1-a3"]
+        );
+
+        let expected = ["e2-e3", "d2-d3", "e5-d6", "a2-a3", "b1-a3", "b1-c3"];
+        sort_moves(&mut moves, false);
+        assert_eq!(names(&moves), expected);
+        moves.reverse();
+        sort_moves(&mut moves, false);
+        assert_eq!(names(&moves), expected);
+    }
+
     /// A side with no legal move loses, whatever the search.
     #[test]
     fn no_legal_moves_loses() {
@@ -483,6 +538,16 @@ mod tests {
             NegamaxPlayer::new(1, true, color, None).with_tablebase(Some(tablebase.clone()))
         };
         let mut players = [player(White), player(Black)];
+        // Both the rook on e2 and the king on b3 can capture
+        // the black king. A row-by-row scan finds the rook
+        // first, but b3-c2 comes first alphabetically.
+        let mut tied: Posn = "1 W\n.....\n.....\n.....\n.K...\n..k.R\n.....\n"
+            .parse()
+            .unwrap();
+        let (m, value) = players[0].table_move(&mut tied).unwrap();
+        assert_eq!(m.to_string(), "b3-c2");
+        assert!(value == Win(1));
+
         let mut posn = Posn::new(White, 1, &start);
         let mut expected = Win(15);
         let mut plies = 0;

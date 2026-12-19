@@ -255,7 +255,7 @@ fn run_game(
 /// Display the moves for the current position.
 fn run_genmoves(posn: &mut Posn) {
     let mut moves = posn.movegen();
-    moves.sort();
+    moves.sort_unstable_by_key(Move::algebraic_key);
     for m in moves {
         println!("{}", m);
     }
@@ -273,7 +273,12 @@ fn run_analyze(
         None => usage(opts),
     };
     let mut results = Vec::new();
-    let moves = posn.movegen();
+    // The searches share a transposition table. Earlier moves
+    // can supply entries for later ones, so sorting the output
+    // alone would leave node counts dependent on the order in
+    // which the board generates moves.
+    let mut moves = posn.movegen();
+    moves.sort_unstable_by_key(Move::algebraic_key);
     for ref m in moves {
         let (result, undo) = posn.make_move(m);
         let value = match result {
@@ -287,7 +292,8 @@ fn run_analyze(
         posn.unmake_move(m, &undo);
         results.push((value, *m));
     }
-    results.sort();
+    // A stable sort keeps the algebraic order for equal scores.
+    results.sort_by_key(|(value, _)| *value);
     print!("{}", posn);
     for (v, m) in results {
         println!("{} ({})", m, v.negate());

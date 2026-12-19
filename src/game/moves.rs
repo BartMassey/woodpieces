@@ -104,6 +104,12 @@ impl FromStr for Move {
 }
 
 impl Move {
+    /// Order by source and then destination, each file first.
+    /// This key is independent of the move's storage layout.
+    pub fn algebraic_key(&self) -> (Loc, Loc) {
+        (self.start(), self.end())
+    }
+
     /// Contents of the destination after any promotion.
     pub(super) fn destination(&self, source: Square) -> Square {
         if let Full(Piece { rank: Pawn, color }) = source {
