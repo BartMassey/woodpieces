@@ -28,7 +28,7 @@ impl Player for HumanPlayer {
     /// Humanly select a move.
     fn select_move(&mut self, posn: &mut Posn) -> MoveResult {
         // Generate the moves, losing if there aren't any.
-        let moves = posn.movegen();
+        let mut moves = posn.movegen();
         let nmoves = moves.len();
         if nmoves == 0 {
             return GameOver(Loss(0));
@@ -54,10 +54,8 @@ impl Player for HumanPlayer {
                 println!("{}", posn);
                 continue;
             };
-            for m in &moves {
-                if m.to_string() == move_str {
-                    return NextMove(*m, None);
-                }
+            if let Some(i) = moves.iter().position(|m| m.to_string() == move_str) {
+                return NextMove(moves.swap_remove(i), None);
             }
             println!("illegal or invalid move");
             println!();

@@ -9,7 +9,6 @@
 
 use crate::board::*;
 use crate::moves::*;
-#[cfg(test)]
 use crate::posn::*;
 
 use serde::Deserialize;
@@ -454,17 +453,14 @@ impl Eval {
         material + self.mobility * (own - theirs)
     }
 
-    /// The change in material value, for the side that
-    /// moved, from move `m`, just made on `board` with undo
-    /// information `undo`. The move must not have captured a
-    /// king.
-    pub fn move_delta(&self, board: &Board, m: &Move, undo: &Undo) -> f32 {
-        if let Some(King) = undo.dest().rank() {
-            panic!("move delta for a king capture")
-        };
-        self.square_value(board.square(m.end()), m.end().r)
-            - self.square_value(undo.source(), m.start().r)
-            + self.square_value(undo.dest(), m.end().r)
+    /// Change in material for the side that just moved.
+    /// The move and undo record together describe both old
+    /// squares, including the pawn in a promotion.
+    pub fn move_delta(&self, posn: &Posn, m: &Move, undo: &Undo) -> f32 {
+        let (source, dest) = undo.squares(m, posn.on_move.opponent());
+        assert!(dest.rank() != Some(King));
+        self.square_value(m.destination(source), m.end().r) - self.square_value(source, m.start().r)
+            + self.square_value(dest, m.end().r)
     }
 }
 
@@ -552,12 +548,12 @@ fn move_delta_tracks_material() {
             if moves.is_empty() {
                 break;
             }
-            let m = moves[fastrand::usize(..moves.len())];
-            let (result, undo) = posn.make_move(&m);
+            let m = &moves[fastrand::usize(..moves.len())];
+            let (result, undo) = posn.make_move(m);
             if result.is_some() {
                 break;
             }
-            score = -(score + eval.move_delta(&posn.board, &m, &undo));
+            score = -(score + eval.move_delta(&posn, m, &undo));
             assert_eq!(score, eval.material(&posn.board, posn.on_move));
         }
     }

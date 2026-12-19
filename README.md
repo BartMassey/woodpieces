@@ -22,6 +22,25 @@ Still to do:
 
 * Opening Book
 
+## Board Representations
+
+All four programs use bitboards by default. Eight 32-bit
+words describe the board, one per piece type and one per
+side. The optional `pieceboard` feature uses an array that
+stores a piece or an empty square at each location.
+
+    cargo build --release --features pieceboard
+    cargo test --release --features pieceboard
+
+Omit `--features pieceboard` to build or test the default.
+Both builds use the same position, weights and table files.
+To compare fixed-depth searches, disable root shuffling
+and leave `--shuffle` off. Run the same analysis with and
+without the feature to compare the results.
+
+    cargo run --release --features pieceboard --bin woodpieces \
+        -- --analyze ab:6 --no-shuffle-top --ttable 18
+
 ## Endgame Tables
 
 The `endgame` program builds endgame tables by retrograde

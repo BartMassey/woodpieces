@@ -58,8 +58,8 @@ fn play_game(
                 // Report the move to the other side.
                 // Usually it will be ignored.
                 match on_move {
-                    White => black.report_move(posn, chosen_move),
-                    Black => white.report_move(posn, chosen_move),
+                    White => black.report_move(posn, &chosen_move),
+                    Black => white.report_move(posn, &chosen_move),
                 };
                 // Make the move and return the win or draw if
                 // the game is over.
@@ -279,8 +279,8 @@ fn run_analyze(
     // which the board generates moves.
     let mut moves = posn.movegen();
     moves.sort_unstable_by_key(Move::algebraic_key);
-    for ref m in moves {
-        let (result, undo) = posn.make_move(m);
+    for m in moves {
+        let (result, undo) = posn.make_move(&m);
         let value = match result {
             None => match player.select_move(posn) {
                 NextMove(_, Some(v)) => v,
@@ -289,8 +289,8 @@ fn run_analyze(
             },
             Some(end) => end.value().negate(),
         };
-        posn.unmake_move(m, &undo);
-        results.push((value, *m));
+        posn.unmake_move(&m, &undo);
+        results.push((value, m));
     }
     // A stable sort keeps the algebraic order for equal scores.
     results.sort_by_key(|(value, _)| *value);
@@ -408,7 +408,7 @@ fn run() -> anyhow::Result<()> {
     // ttables, by necessity.
     if matches.opt_present("no-hash") {
         unsafe { TTABLE_LG_SIZE = 0 };
-        unsafe { USE_HASH = false };
+        USE_HASH.store(false, std::sync::atomic::Ordering::Relaxed);
     };
 
     // Open the endgame tables if asked for.

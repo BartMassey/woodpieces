@@ -111,7 +111,7 @@ fn sort_moves(keyed: &mut [(Option<PosnValue>, bool, Move)], shuffled: bool) {
 
 /// Negamax returns a move at top-level and a position value
 /// everywhere else.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum NegamaxResult {
     /// Value of the position.
     NegamaxValue(PosnValue),
@@ -368,7 +368,7 @@ impl NegamaxPlayer {
         let (move_alpha, move_beta) = (one_ply_shorter(alpha), one_ply_shorter(beta));
         let mut best_value = Loss(0);
         let mut best_move = None;
-        for (_, tactical, ref m) in keyed {
+        for (_, tactical, m) in keyed {
             if !tactical {
                 if let Some(limit) = late_limit
                     && quiet_searched >= limit
@@ -378,10 +378,10 @@ impl NegamaxPlayer {
                 }
                 quiet_searched += 1;
             }
-            let (result, undo) = posn.make_move(m);
+            let (result, undo) = posn.make_move(&m);
             let v = match result {
                 None => {
-                    let child_score = -(score + self.eval.move_delta(&posn.board, m, &undo));
+                    let child_score = -(score + self.eval.move_delta(posn, &m, &undo));
                     // Only a move better than both alpha and
                     // the best move so far matters.
                     let floor = max(move_alpha, best_value);
@@ -391,7 +391,7 @@ impl NegamaxPlayer {
                     match v_opp {
                         NegamaxValue(v) => v.negate(),
                         NegamaxTimeout => {
-                            posn.unmake_move(m, &undo);
+                            posn.unmake_move(&m, &undo);
                             return NegamaxTimeout;
                         }
                         _ => panic!("negamax returned unexpected result"),
@@ -399,11 +399,11 @@ impl NegamaxPlayer {
                 }
                 Some(end) => end.value(),
             };
-            posn.unmake_move(m, &undo);
+            posn.unmake_move(&m, &undo);
             if best_value == Loss(0) || v > best_value {
                 best_value = v;
                 if top_level {
-                    best_move = Some(*m);
+                    best_move = Some(m);
                 };
                 if self.ab && best_value >= move_beta {
                     break;
@@ -459,13 +459,16 @@ mod tests {
     fn move_order_breaks_only_unshuffled_ties() {
         // The three quiet moves tie on both search keys.
         // Two of them even have the same starting square.
+        let posn: Posn = "1 W\nk..n.\n....P\n.....\n.....\nP..PP\n.N..K\n"
+            .parse()
+            .unwrap();
         let mut moves = [
-            (None, false, "b1-c3".parse().unwrap()),
-            (None, true, "e5-d6".parse().unwrap()),
-            (None, false, "a2-a3".parse().unwrap()),
-            (Some(Draw), false, "d2-d3".parse().unwrap()),
-            (None, false, "b1-a3".parse().unwrap()),
-            (Some(Win(3)), false, "e2-e3".parse().unwrap()),
+            (None, false, posn.parse_move("b1-c3").unwrap()),
+            (None, true, posn.parse_move("e5-d6").unwrap()),
+            (None, false, posn.parse_move("a2-a3").unwrap()),
+            (Some(Draw), false, posn.parse_move("d2-d3").unwrap()),
+            (None, false, posn.parse_move("b1-a3").unwrap()),
+            (Some(Win(3)), false, posn.parse_move("e2-e3").unwrap()),
         ];
         let names = |moves: &[(Option<PosnValue>, bool, Move)]| {
             moves

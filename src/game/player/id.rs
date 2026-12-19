@@ -87,8 +87,8 @@ impl Player for IDPlayer {
                     return last_result.expect("id timeout with no move");
                 }
             };
-            let result = NextMove(m, Some(v));
             displayln!("depth {}: {} ({})", depth, m, v);
+            let result = NextMove(m, Some(v));
             // If we're done, we're done.
             if v.terminal() {
                 return result;

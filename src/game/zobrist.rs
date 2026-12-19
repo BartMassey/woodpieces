@@ -339,14 +339,22 @@ impl Posn {
     /// Compute the child hash without changing the position.
     /// Requires a current position hash and a legal move.
     pub fn hash_after(&self, m: &Move) -> u64 {
+        self.hash ^ self.move_hash_delta(m)
+    }
+
+    /// XOR changes for a legal move on this board, including
+    /// the change of side. The same delta reverses the move.
+    pub(super) fn move_hash_delta(&self, m: &Move) -> u64 {
+        if !hashing_enabled() {
+            return 0;
+        }
         let square_hash = |loc, square| match square {
             Empty => 0,
             Full(piece) => piece_hash(loc, piece),
         };
-        let source = self.board.square(m.start());
-        self.hash
-            ^ square_hash(m.start(), source)
-            ^ square_hash(m.end(), self.board.square(m.end()))
+        let (source, dest) = self.board.move_squares(m, self.on_move);
+        square_hash(m.start(), source)
+            ^ square_hash(m.end(), dest)
             ^ square_hash(m.end(), m.destination(source))
             ^ ZOBRIST_SIDE_BLACK
     }

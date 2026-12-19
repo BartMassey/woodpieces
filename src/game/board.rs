@@ -5,7 +5,7 @@
 
 //! MiniChess pieces, board notation and symmetries.
 
-pub use super::pieceboard::Board;
+pub use super::representation::Board;
 use crate::moves::Loc;
 
 use std::fmt;
@@ -185,6 +185,11 @@ pub const RANKS: [Rank; NRANKS] = [Pawn, Knight, Bishop, Rook, Queen, King];
 const RANK_CHARS: [char; NRANKS] = ['p', 'n', 'b', 'r', 'q', 'k'];
 
 impl Rank {
+    /// A legal pawn move reaching either back row promotes.
+    pub(super) fn promotes_on(self, row: usize) -> bool {
+        self == Pawn && (row == 0 || row == NROWS - 1)
+    }
+
     // See http://stackoverflow.com/a/21376984/364875 for
     // how to build an iterator over Ranks.
 

@@ -26,14 +26,14 @@ impl Player for RandomPlayer {
     /// Randomly select a move.
     fn select_move(&mut self, posn: &mut Posn) -> MoveResult {
         // Generate the moves, losing if there aren't any.
-        let moves = posn.movegen();
+        let mut moves = posn.movegen();
         let nmoves = moves.len();
         if nmoves == 0 {
             return GameOver(Loss(0));
         };
         // Select a random move.
         let move_number = fastrand::usize(..nmoves);
-        let chosen_move = moves[move_number];
+        let chosen_move = moves.swap_remove(move_number);
         // Report.
         NextMove(chosen_move, None)
     }

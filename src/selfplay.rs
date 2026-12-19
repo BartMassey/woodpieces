@@ -316,16 +316,46 @@ struct Pairing {
     start: Vec<Move>,
 }
 
-/// The position after `moves` from the initial position, if
-/// they are legal and leave the game going.
-fn starting_position(moves: &[Move]) -> Option<Posn> {
+/// Resolve each starting move in the position reached by
+/// its predecessors. The last must leave the game going.
+fn starting_moves(words: &[&str]) -> Option<Vec<Move>> {
     let mut posn = Posn::initial();
-    for m in moves {
-        if !posn.movegen().contains(m) || posn.make_move(m).0.is_some() {
+    let mut moves = Vec::new();
+    for word in words {
+        let m = posn.parse_move(word)?;
+        if posn.make_move(&m).0.is_some() {
             return None;
         }
+        moves.push(m);
     }
-    Some(posn)
+    Some(moves)
+}
+
+/// Scheduled moves must carry the right pieces when replayed
+/// on a fresh board. Also check that the whole line unwinds,
+/// including the incremental position hash.
+#[test]
+fn replay_starting_moves() {
+    assert!(starting_moves(&["a2-a3", "b2-b3"]).is_none());
+    for line in include_str!("../testing/starts-1.txt").lines() {
+        let words: Vec<_> = line.split_whitespace().collect();
+        let moves = starting_moves(&words).unwrap();
+        let mut posn = Posn::initial();
+        let mut history = Vec::new();
+        for m in &moves {
+            let (result, undo) = posn.make_move(m);
+            assert_eq!(result, None);
+            assert_eq!(posn.hash, posn.zobrist_hash());
+            assert_eq!(posn.npieces, posn.board.piece_count());
+            assert_eq!(posn.board.move_count(posn.on_move), posn.movegen().len());
+            history.push(undo);
+        }
+        for (m, undo) in moves.iter().zip(history).rev() {
+            posn.unmake_move(m, &undo);
+            assert_eq!(posn.hash, posn.zobrist_hash());
+        }
+        assert!(posn == Posn::initial(), "{line}");
+    }
 }
 
 /// Read a schedule: each line names White's weights file,
@@ -340,13 +370,7 @@ fn read_schedule(path: &Path) -> anyhow::Result<Vec<Pairing>> {
         let [white, black, ..] = words[..] else {
             bail!("{}: bad schedule line {:?}", path.display(), line);
         };
-        let start = words[2..]
-            .iter()
-            .map(|w| w.parse::<Move>())
-            .collect::<Result<Vec<_>, _>>()
-            .ok()
-            .filter(|moves| starting_position(moves).is_some());
-        let Some(start) = start else {
+        let Some(start) = starting_moves(&words[2..]) else {
             bail!("{}: bad starting moves in {:?}", path.display(), line);
         };
         let eval = |name: &str| -> anyhow::Result<Option<String>> {
@@ -391,7 +415,10 @@ fn play(config: &Config, game_id: usize, pairing: &Pairing) -> anyhow::Result<Re
     if let Some(path) = &pairing.evals[1] {
         black_args.extend(["--eval", path]);
     }
-    let mut posn = starting_position(&pairing.start).expect("bad starting moves");
+    let mut posn = Posn::initial();
+    for m in &pairing.start {
+        posn.make_move(m);
+    }
     let posn_file = match pairing.start.is_empty() {
         true => None,
         false => Some(PosnFile::new(&posn, game_id)?),
@@ -433,12 +460,13 @@ fn play(config: &Config, game_id: usize, pairing: &Pairing) -> anyhow::Result<Re
             .receive()
             .with_context(|| format!("waiting for {} to move", side))?;
         used[me] += start.elapsed();
-        let Some(&m) = legal.iter().find(|m| m.to_string() == reply) else {
+        let Some(m) = legal.into_iter().find(|m| m.to_string() == reply) else {
             bail!("{} sent {:?}, not a legal move", side, reply);
         };
         clients[them].send(&format!("! {}", m))?;
+        let result = posn.make_move(&m).0;
         moves.push(m);
-        match posn.make_move(&m).0 {
+        match result {
             None => (),
             Some(KingCapture) => break Some(side),
             Some(MoveLimit) => break None,

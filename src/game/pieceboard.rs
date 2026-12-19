@@ -7,8 +7,8 @@
 //! Only this module depends on their layouts.
 
 use crate::board::*;
-use crate::moves::{GameEnd, KingCapture, Loc, MoveLimit};
-use crate::posn::GAME_LENGTH;
+use crate::moves::{GameEnd, Loc};
+use crate::posn::Posn;
 
 /// A board stored in row-column order, with White at row zero.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -53,7 +53,7 @@ impl Board {
 }
 
 /// A move between two squares.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct Move {
     start: Loc,
     end: Loc,
@@ -88,18 +88,13 @@ pub struct Undo {
 }
 
 impl Undo {
-    /// Original contents of the source square.
-    pub fn source(&self) -> Square {
-        self.source
+    /// The two squares before the move, saved by make_move.
+    pub(super) fn squares(&self, _: &Move, _: Color) -> (Square, Square) {
+        (self.source, self.dest)
     }
 
-    /// Original contents of the destination square.
-    pub fn dest(&self) -> Square {
-        self.dest
-    }
-
-    /// Position hash before the move.
-    pub fn hash(&self) -> u64 {
+    /// The pieceboard saves the original hash as well.
+    pub(super) fn prior_hash(&self, _: &Posn, _: &Move) -> u64 {
         self.hash
     }
 }
@@ -364,6 +359,11 @@ impl Board {
         self.movegen(on_move).len()
     }
 
+    /// Original squares for computing a move's hash delta.
+    pub(super) fn move_squares(&self, m: &Move, _: Color) -> (Square, Square) {
+        (self.square(m.start()), self.square(m.end()))
+    }
+
     /// Whether the given move, about to be made on this
     /// board, changes the material: whether it captures or
     /// promotes.
@@ -389,20 +389,7 @@ impl Board {
         let old_dest = self.squares[re][ce];
         assert!(old_source.color() == Some(on_move));
         let dest = m.destination(old_source);
-        // Handle win by king capture and draw by number of
-        // moves.
-        let result = if let Full(Piece {
-            rank: King,
-            color: dest_color,
-        }) = old_dest
-        {
-            assert!(dest_color == on_move.opponent());
-            Some(KingCapture)
-        } else if on_move == Black && move_num >= GAME_LENGTH {
-            Some(MoveLimit)
-        } else {
-            None
-        };
+        let result = GameEnd::after_move(on_move, move_num, old_dest.rank());
         self.squares[rs][cs] = Empty;
         self.squares[re][ce] = dest;
         let undo = Undo {
@@ -414,7 +401,7 @@ impl Board {
     }
 
     /// Restore the two squares changed by `make_move()`.
-    pub fn unmake_move(&mut self, m: &Move, putback: &Undo) {
+    pub fn unmake_move(&mut self, _: Color, m: &Move, putback: &Undo) {
         // Destructure the move and undo information.
         let ((rs, cs), (re, ce)) = m.coords();
         // Put the source and destination squares back.

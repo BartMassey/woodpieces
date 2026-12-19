@@ -242,7 +242,7 @@ impl Player for IMCSPlayer {
         }
     }
 
-    fn report_move(&mut self, cpu_posn: &Posn, cpu_move: Move) {
+    fn report_move(&mut self, cpu_posn: &Posn, cpu_move: &Move) {
         assert!(self.color == cpu_posn.on_move);
         let posn = self.read_posn();
         if posn != *cpu_posn {

@@ -10,6 +10,7 @@
 use std::fmt;
 use std::io::Read;
 use std::str::{FromStr, from_utf8};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::board::*;
 
@@ -17,7 +18,12 @@ use crate::board::*;
 pub const GAME_LENGTH: usize = 40;
 
 /// Control the maintenance of Zobrist hashes for positions.
-pub static mut USE_HASH: bool = true;
+pub static USE_HASH: AtomicBool = AtomicBool::new(true);
+
+/// Set once at startup, before constructing any positions.
+pub(super) fn hashing_enabled() -> bool {
+    USE_HASH.load(Ordering::Relaxed)
+}
 
 /// Position.
 #[derive(PartialEq, Eq)]
@@ -77,7 +83,7 @@ impl Posn {
             hash: 0,
             npieces: board.piece_count(),
         };
-        posn.hash = if unsafe { USE_HASH } {
+        posn.hash = if hashing_enabled() {
             posn.zobrist_hash()
         } else {
             0

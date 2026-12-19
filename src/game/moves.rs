@@ -7,7 +7,7 @@
 
 //! Move generation and execution.
 
-pub use super::pieceboard::{Move, Undo};
+pub use super::representation::{Move, Undo};
 use crate::board::*;
 use crate::eval::*;
 use crate::posn::*;
@@ -90,19 +90,6 @@ impl fmt::Display for Move {
     }
 }
 
-impl FromStr for Move {
-    type Err = ParseMoveError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let (start, end) = s
-            .split_once('-')
-            .ok_or_else(|| ParseMoveError("move end missing".to_string()))?;
-        let start: Loc = start.parse()?;
-        let end: Loc = end.parse()?;
-        Ok(Move::new(start.r, start.c, end.r, end.c))
-    }
-}
-
 impl Move {
     /// Order by source and then destination, each file first.
     /// This key is independent of the move's storage layout.
@@ -112,13 +99,12 @@ impl Move {
 
     /// Contents of the destination after any promotion.
     pub(super) fn destination(&self, source: Square) -> Square {
-        if let Full(Piece { rank: Pawn, color }) = source {
-            let last = if color == White { NROWS - 1 } else { 0 };
-            if self.end().r == last {
-                return Full(Piece { rank: Queen, color });
+        match source {
+            Full(Piece { rank, color }) if rank.promotes_on(self.end().r) => {
+                Full(Piece { rank: Queen, color })
             }
+            _ => source,
         }
-        source
     }
 
     /// The two locations as row-column pairs.
@@ -146,6 +132,17 @@ pub enum GameEnd {
 pub use GameEnd::*;
 
 impl GameEnd {
+    /// Capturing the king wins even on Black's last move.
+    pub(super) fn after_move(side: Color, move_num: usize, captured: Option<Rank>) -> Option<Self> {
+        if captured == Some(King) {
+            Some(KingCapture)
+        } else if side == Black && move_num >= GAME_LENGTH {
+            Some(MoveLimit)
+        } else {
+            None
+        }
+    }
+
     /// The value of the game for the side that made the
     /// ending move.
     pub fn value(self) -> PosnValue {
@@ -162,26 +159,27 @@ impl Posn {
         self.board.movegen(self.on_move)
     }
 
-    /// Parse a legal move in the current position.
+    /// Resolve notation against this position. A generated
+    /// move can carry information absent from the text, such
+    /// as which piece it captures.
     pub fn parse_move(&self, text: &str) -> Option<Move> {
-        let m = text.parse().ok()?;
-        self.movegen().contains(&m).then_some(m)
+        let (start, end) = text.split_once('-')?;
+        let key = (start.parse().ok()?, end.parse().ok()?);
+        self.movegen()
+            .into_iter()
+            .find(|m| m.algebraic_key() == key)
     }
 
     /// Apply the given move to the position. Return how the
     /// move ended the game, if it did, and the undo
     /// information.
     pub fn make_move(&mut self, m: &Move) -> (Option<GameEnd>, Undo) {
-        let new_hash = if unsafe { USE_HASH } {
-            self.hash_after(m)
-        } else {
-            0
-        };
+        let new_hash = self.hash_after(m);
         let (result, undo) = self
             .board
             .make_move(self.on_move, self.move_num, m, self.hash);
         self.hash = new_hash;
-        if undo.dest() != Empty {
+        if undo.squares(m, self.on_move).1 != Empty {
             self.npieces -= 1;
         }
         // Flip the color and update the move number.
@@ -206,12 +204,6 @@ impl Posn {
     /// Undo the given move using its coordinates and
     /// supplied undo information.
     pub fn unmake_move(&mut self, m: &Move, putback: &Undo) {
-        // Undo the board.
-        self.board.unmake_move(m, putback);
-        self.hash = putback.hash();
-        if putback.dest() != Empty {
-            self.npieces += 1;
-        }
         // Flip the side back and undo the move number
         // update.
         match self.on_move {
@@ -223,6 +215,11 @@ impl Posn {
             Black => {
                 self.on_move = White;
             }
+        }
+        self.board.unmake_move(self.on_move, m, putback);
+        self.hash = putback.prior_hash(self, m);
+        if putback.squares(m, self.on_move).1 != Empty {
+            self.npieces += 1;
         }
     }
 }
@@ -252,13 +249,12 @@ mod tests {
     #[test]
     fn resolve_legal_moves_only() {
         let mut posn = Posn::initial();
-        let reply: Move = "a5-a4".parse().unwrap();
         assert!(posn.parse_move("a5-a4").is_none());
         assert!(posn.parse_move("a1-a3").is_none());
         assert!(posn.parse_move("a2-f3").is_none());
         let m = posn.parse_move("a2-a3").unwrap();
         posn.make_move(&m);
-        assert_eq!(posn.parse_move("a5-a4"), Some(reply));
+        assert_eq!(posn.parse_move("a5-a4").unwrap().to_string(), "a5-a4");
     }
 
     /// Check the shared interface for quiet moves, captures,
@@ -274,14 +270,15 @@ mod tests {
             let moves = posn.movegen();
             assert_eq!(moves.len(), board.move_count(side));
             for m in moves {
-                assert_eq!(posn.parse_move(&m.to_string()), Some(m));
+                assert_eq!(posn.parse_move(&m.to_string()).as_ref(), Some(&m));
                 let expected = posn.hash_after(&m);
                 let (_, undo) = posn.make_move(&m);
                 assert_eq!(expected, posn.zobrist_hash());
                 assert_eq!(posn.hash, expected);
                 assert_eq!(posn.npieces, posn.board.piece_count());
-                assert!(undo.source() == board.square(m.start()));
-                assert!(undo.dest() == board.square(m.end()));
+                let (source, dest) = undo.squares(&m, side);
+                assert!(source == board.square(m.start()));
+                assert!(dest == board.square(m.end()));
                 posn.unmake_move(&m, &undo);
                 assert!(posn == original, "undo failed for {m}");
             }
