@@ -68,6 +68,42 @@ targets, keeping the usual hard limit. Mean time used per
 side rose from 156 to 223 seconds in simulation. Real
 searches can change depth, move choice and game length.
 
+### Clock matches
+
+The short matches used four seconds per side, managed
+clocks, five-piece tables and 12 games at once. Each pair
+played both colors. We used the experimental pawn and
+mobility taper with piece values 100, 250, 300, 325 and
+650, mobility 10 and full SEE throughout. The opening
+pawn and mobility weights were 85 and 5 at 20 pieces,
+interpolated to their usual values at 12 pieces.
+
+We shuffled `starts-1.txt` with Python's Random(20261220).
+On the first 144 starts, the new turn estimate, reserve
+and four-ply minimum together scored 84 wins, 143 draws
+and 61 losses against the original clock. Average time
+used rose from 2.32 to 3.18 seconds per side. Neither
+player lost on time.
+
+On the next 160 starts, we compared three versions of the
+clock. The neutral version ignored the score. The step
+version increased the target by 75% at or below −300 cp
+and reduced it by 15% at or above +300 cp. The linear
+version interpolated from zero adjustment at equality
+to the same endpoints.
+
+| Match | W | D | L | Score | 95% interval |
+|---|---:|---:|---:|---:|---:|
+| Step vs linear | 85 | 159 | 76 | 51.4% | 49.1–53.7% |
+| Step vs neutral | 73 | 170 | 77 | 49.4% | 47.1–51.6% |
+| Linear vs neutral | 76 | 171 | 73 | 50.5% | 48.2–52.7% |
+
+Intervals use the standard error of the 160 pair scores
+per match. Linear lost once on time against step. None
+of the differences clearly establishes a strength gain.
+We kept the neutral clock. It adjusts for the number of
+pieces and turns left and ignores the evaluation score.
+
 ### Estimating the next depth
 
 Let A and B be the node counts in the last iteration and
