@@ -374,6 +374,31 @@ impl Board {
         self.movegen(on_move).len()
     }
 
+    /// Opposing non-kings we can capture that have no defender.
+    pub(super) fn hanging(&self, side: Color) -> impl Iterator<Item = Piece> + '_ {
+        let mut reached = [[false; NCOLS]; NROWS];
+        for m in self.movegen(side) {
+            reached[m.end.r][m.end.c] = true;
+        }
+        self.pieces().filter_map(move |(at, piece)| {
+            if piece.color == side || piece.rank == King || !reached[at.r][at.c] {
+                return None;
+            }
+            // Change just the target's color. A defender is
+            // exactly a piece that could now capture there.
+            let mut board = self.clone();
+            board.set_square(
+                at,
+                Full(Piece {
+                    color: side,
+                    ..piece
+                }),
+            );
+            let defended = board.movegen(piece.color).iter().any(|m| m.end == at);
+            (!defended).then_some(piece)
+        })
+    }
+
     /// Original squares for computing a move's hash delta.
     pub(super) fn move_squares(&self, m: &Move, _: Color) -> (Square, Square) {
         (self.square(m.start()), self.square(m.end()))

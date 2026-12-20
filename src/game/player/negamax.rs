@@ -22,9 +22,9 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::*;
 
-/// How many nodes to search before checking the timer again
-/// during ID.
-const TIMER_CHECK_INTERVAL: usize = 10000;
+/// Check the clock often enough for short searches, and
+/// before possible disk I/O for endgame tables.
+const TIMER_CHECK_INTERVAL: usize = 256;
 
 // If true, ensure that ab-pruned result is same as unpruned
 // at each search step.
@@ -377,14 +377,16 @@ impl NegamaxPlayer {
         }
         self.nodes_searched += 1;
         // Check for timeout.
-        #[allow(clippy::collapsible_if)]
-        if let Some((start_time, search_duration)) = self.search_timer {
-            if self.nodes_searched.is_multiple_of(TIMER_CHECK_INTERVAL) {
-                if start_time.elapsed() >= search_duration {
-                    return NegamaxTimeout;
-                }
-            }
-        };
+        if let Some((start_time, search_duration)) = self.search_timer
+            && (self.nodes_searched.is_multiple_of(TIMER_CHECK_INTERVAL)
+                || self
+                    .tablebase
+                    .as_ref()
+                    .is_some_and(|tb| posn.npieces <= tb.borrow().max_pieces()))
+            && start_time.elapsed() >= search_duration
+        {
+            return NegamaxTimeout;
+        }
         // The top level is "special".
         assert!(depth <= self.search_depth);
         let top_level = depth == self.search_depth;

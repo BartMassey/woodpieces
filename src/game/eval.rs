@@ -183,6 +183,11 @@ impl Eq for PosnValue {}
 /// count the legal moves at each leaf of the search rather
 /// than estimate them: see `evaluate()`.
 ///
+/// Under `[position]`, `center` gives the bonus for a non-king
+/// piece on b3, c3, d3, b4, c4 or d4 (default 0).
+/// `hanging` gives the fraction of the most valuable attacked,
+/// undefended enemy piece to credit at a leaf (default 0).
+///
 /// An optional `[search]` section holds search settings that
 /// go with the weights, so that each side of a self-play
 /// match can have its own. `deterministic` disables shuffling
@@ -204,6 +209,10 @@ pub struct Eval {
     piece_values: [f32; NRANKS - 1],
     /// Bonus for a pawn a step from promotion.
     advanced_pawn: f32,
+    /// Bonus for occupying one of the six center squares.
+    center: f32,
+    /// Fraction of the best hanging capture's material value.
+    hanging: f32,
     /// Value of each legal move of the side on move beyond
     /// its opponent's.
     mobility: f32,
@@ -231,7 +240,17 @@ struct EvalFile {
     #[serde(default)]
     mobility: MobilityValues,
     #[serde(default)]
+    position: PositionValues,
+    #[serde(default)]
     search: SearchSettings,
+}
+
+/// Optional positional bonuses.
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+struct PositionValues {
+    center: f32,
+    hanging: f32,
 }
 
 /// The search settings in an evaluation weights file.
@@ -321,11 +340,14 @@ impl FromStr for Eval {
             pieces: p,
             pawns,
             mobility,
+            position,
             search,
         } = toml::from_str(s)?;
         Ok(Eval {
             piece_values: [p.pawn, p.knight, p.bishop, p.rook, p.queen],
             advanced_pawn: pawns.advanced,
+            center: position.center,
+            hanging: position.hanging,
             mobility: mobility.moves,
             exact_mobility: mobility.exact,
             deterministic: search.deterministic,
@@ -341,6 +363,8 @@ impl Eval {
     pub const ORIGINAL: Eval = Eval {
         piece_values: [1.0, 1.5, 3.0, 4.0, 6.0],
         advanced_pawn: 0.0,
+        center: 0.0,
+        hanging: 0.0,
         mobility: 0.0,
         exact_mobility: false,
         deterministic: false,
@@ -394,11 +418,10 @@ impl Eval {
         }
     }
 
-    /// Value of the contents of a square in board row `row`:
-    /// the piece's material value, with the bonus for a pawn
-    /// a step from promotion. Empty squares and kings are
-    /// worth nothing.
-    fn square_value(&self, square: Square, row: usize) -> f32 {
+    /// A piece's material value and bonuses that depend only
+    /// on its square. The same calculation serves a full
+    /// evaluation and both ends of a move.
+    fn square_value(&self, square: Square, at: Loc) -> f32 {
         match square {
             Empty => 0.0,
             Full(piece) if piece.rank == King => 0.0,
@@ -408,20 +431,23 @@ impl Eval {
                     Black => 1,
                 };
                 let mut value = self.piece_value(piece);
-                if piece.rank == Pawn && row == advanced_row {
+                if piece.rank == Pawn && at.r == advanced_row {
                     value += self.advanced_pawn;
+                }
+                if (2..=3).contains(&at.r) && (1..=3).contains(&at.c) {
+                    value += self.center;
                 }
                 value
             }
         }
     }
 
-    /// Material value of the board for the given side: the
-    /// value of its pieces less the value of its opponent's.
+    /// Material and square bonuses for the given side, less
+    /// those for its opponent.
     pub fn material(&self, board: &Board, on_move: Color) -> f32 {
         let mut value = 0.0;
         for (loc, piece) in board.pieces() {
-            let sv = self.square_value(Full(piece), loc.r);
+            let sv = self.square_value(Full(piece), loc);
             if piece.color == on_move {
                 value += sv;
             } else {
@@ -431,10 +457,9 @@ impl Eval {
         value
     }
 
-    /// The value of a position for the side on move, from its
-    /// material value `material`: the material value with
-    /// the positional terms, which are not kept up to date
-    /// move by move.
+    /// Score a leaf for the side on move. Add mobility and
+    /// hanging captures to the material and square bonuses
+    /// already kept up to date by the search.
     ///
     /// `estimates` are the numbers of legal moves of the side
     /// on move and of its opponent, if known, as a search
@@ -449,26 +474,36 @@ impl Eval {
         material: f32,
         estimates: (Option<usize>, Option<usize>),
     ) -> f32 {
-        if self.mobility == 0.0 {
-            return material;
+        let mut value = material;
+        if self.mobility != 0.0 {
+            let count = |estimate: Option<usize>, color: Color| match estimate {
+                Some(n) if !self.exact_mobility => n,
+                _ => board.move_count(color),
+            };
+            let own = count(estimates.0, on_move) as f32;
+            let theirs = count(estimates.1, on_move.opponent()) as f32;
+            value += self.mobility * (own - theirs);
         }
-        let count = |estimate: Option<usize>, color: Color| match estimate {
-            Some(n) if !self.exact_mobility => n,
-            _ => board.move_count(color),
-        };
-        let own = count(estimates.0, on_move) as f32;
-        let theirs = count(estimates.1, on_move.opponent()) as f32;
-        material + self.mobility * (own - theirs)
+        if self.hanging != 0.0 {
+            // Only the side on move can cash in a threat now,
+            // and it can take at most one piece this turn.
+            let best = board
+                .hanging(on_move)
+                .map(|piece| self.piece_value(piece))
+                .fold(0.0, f32::max);
+            value += self.hanging * best;
+        }
+        value
     }
 
-    /// Change in material for the side that just moved.
+    /// Change in material and square bonuses for the mover.
     /// The move and undo record together describe both old
     /// squares, including the pawn in a promotion.
     pub fn move_delta(&self, posn: &Posn, m: &Move, undo: &Undo) -> f32 {
         let (source, dest) = undo.squares(m, posn.on_move.opponent());
         assert!(dest.rank() != Some(King));
-        self.square_value(m.destination(source), m.end().r) - self.square_value(source, m.start().r)
-            + self.square_value(dest, m.end().r)
+        self.square_value(m.destination(source), m.end()) - self.square_value(source, m.start())
+            + self.square_value(dest, m.end())
     }
 }
 
@@ -540,6 +575,65 @@ fn weights_file_errors() {
 }
 
 #[test]
+fn center_occupation() {
+    let eval: Eval = include_str!("../../evals/center.toml").parse().unwrap();
+    let mut posn: Posn = "1 W\n.....\n.....\n..kp.\n.K...\n...P.\n.....\n"
+        .parse()
+        .unwrap();
+    // Neither king counts. Black alone has a central pawn.
+    assert_eq!(eval.material(&posn.board, White), -0.5);
+    let m = posn.parse_move("d2-d3").unwrap();
+    let (_, undo) = posn.make_move(&m);
+    assert_eq!(eval.move_delta(&posn, &m, &undo), 0.5);
+    assert_eq!(eval.material(&posn.board, Black), 0.0);
+}
+
+#[test]
+fn best_hanging_capture() {
+    let mut eval: Eval = include_str!("../../evals/hanging.toml").parse().unwrap();
+    eval.mobility = 0.0;
+    // The c3 pawn attacks both b4 and d4. The rook also
+    // attacks d4. Score just the more valuable victim, once.
+    let board: Board = "....k\n.....\n.p.n.\n..P..\n...R.\nK....\n"
+        .parse()
+        .unwrap();
+    assert_eq!(board.hanging(White).count(), 2);
+    let bonus = |eval: &Eval, board: &Board, side| eval.evaluate(board, side, 0.0, (None, None));
+    assert_eq!(bonus(&eval, &board, White), 0.625 * 2.41);
+    assert_eq!(bonus(&eval, &board.flip(), Black), 0.625 * 2.41);
+    // The choice follows the configured values, even when
+    // the pawn is worth more than the knight.
+    eval.piece_values[Pawn as usize] = 3.0;
+    assert_eq!(bonus(&eval, &board, White), 0.625 * 3.0);
+}
+
+#[test]
+fn hanging_requires_attack_and_no_defense() {
+    let eval: Eval = include_str!("../../evals/center-hanging.toml")
+        .parse()
+        .unwrap();
+    let bonus = |rows: &str| {
+        let board: Board = rows.parse().unwrap();
+        eval.evaluate(&board, White, 0.0, (Some(0), Some(0)))
+    };
+    // A loose queen. Neither a pawn push nor the extra
+    // orthogonal bishop step is an attack.
+    assert_eq!(bonus("....k\n.....\n.Bq..\n..P..\n.....\nK....\n"), 0.0);
+    // The same two moves cannot defend a queen either.
+    // Only its material value enters the bonus.
+    assert_eq!(
+        bonus("....k\n..p..\n.bq..\n.....\n..R..\nK....\n"),
+        0.625 * 6.26
+    );
+    // Defenses by a pawn, a sliding piece and a king.
+    assert_eq!(bonus("....k\n.p...\n..q..\n.....\n..R..\nK....\n"), 0.0);
+    assert_eq!(bonus("..r.k\n.....\n..q..\n.....\n..R..\nK....\n"), 0.0);
+    assert_eq!(bonus(".....\n...k.\n..q..\n.....\n..R..\nK....\n"), 0.0);
+    // An attack on the king is for search to resolve.
+    assert_eq!(bonus("..k..\n.....\n.....\n.....\n..R..\nK....\n"), 0.0);
+}
+
+#[test]
 fn move_delta_tracks_material() {
     // Values chosen to be exact in binary, so that
     // incremental and full sums agree exactly.
@@ -550,7 +644,9 @@ fn move_delta_tracks_material() {
          rook = 5.5\n\
          queen = 3.25\n\
          [pawns]\n\
-         advanced = 0.625\n"
+         advanced = 0.625\n\
+         [position]\n\
+         center = 0.375\n"
         .parse()
         .unwrap();
     for _ in 0..50 {

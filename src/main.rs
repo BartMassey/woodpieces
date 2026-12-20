@@ -138,7 +138,7 @@ fn get_player(
         "random" => Some(Box::new(RandomPlayer::new())),
         "heuristic" => {
             let player = NegamaxPlayer::new(1, false, color, None);
-            Some(Box::new(player.with_eval(eval)))
+            Some(Box::new(player.with_tablebase(tablebase).with_eval(eval)))
         }
         "negamax" | "ab" => {
             if let Some(depth) = get_depth() {

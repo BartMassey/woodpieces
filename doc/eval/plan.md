@@ -313,3 +313,17 @@ these small searches; the times above use `--ttable 18`.
 Earlier per-position times in this plan, such as exact
 mobility's 43% speed, include that overhead and
 understate the differences. A game pays it only once.
+
+2026-12-19: Keep estimated mobility as the default and
+select exact counting with `exact = true` in `[mobility]`.
+With bitboards at 8e7511e, exact counting took 32% to 44%
+longer at depths 6 through 9 on `testing/starts-1.txt`
+with the two `mob-1` weights files and `--ttable 18`.
+At 100 ms per position, iterative deepening completed
+7.31 plies on average with exact mobility and 7.61 with
+estimates.
+
+Match 5 gave exact mobility a 27 Elo advantage at depth 6.
+To see whether it pays for its cost with bitboards, run a
+timed match from the same suite with colors swapped. Give
+one player `exact = true` and the other `exact = false`.

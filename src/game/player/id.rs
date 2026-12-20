@@ -86,8 +86,16 @@ impl Player for IDPlayer {
                 NegamaxMove(Some(m), v) => (m, v),
                 NegamaxValue(_) => panic!("id failed to choose a move"),
                 NegamaxTimeout => {
-                    assert!(depth > 1);
-                    return last_result.expect("id timeout with no move");
+                    if let Some(result) = last_result {
+                        return result;
+                    }
+                    // Even the first iteration can time out.
+                    // Finish a single ply without a timer so
+                    // we always have a legal move to return.
+                    return NegamaxPlayer::new(1, true, posn.on_move, None)
+                        .with_tablebase(self.negamax_player.tablebase.clone())
+                        .with_eval(self.negamax_player.eval)
+                        .select_move(posn);
                 }
             };
             displayln!("depth {}: {} ({})", depth, m, v);

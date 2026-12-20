@@ -220,6 +220,15 @@ impl Undo {
     }
 }
 
+/// Which destinations to keep when scanning a piece.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scan {
+    Moves,
+    Origins,
+    /// Occupied squares of either color in capture range.
+    Attacks,
+}
+
 impl Board {
     /// Return an empty board.
     pub fn empty() -> Board {
@@ -295,13 +304,19 @@ impl Board {
     /// Visit each moving piece with its set of destinations.
     /// Keep the sets separate: two pieces reaching the same
     /// square count as two moves, including for mobility.
-    fn destinations(&self, side: Color, backwards: bool, mut visit: impl FnMut(Rank, usize, u32)) {
+    fn destinations(&self, side: Color, scan: Scan, mut visit: impl FnMut(Rank, usize, u32)) {
         let ours = self.colors[side as usize];
         let theirs = self.colors[side.opponent() as usize];
         let occupied = ours | theirs;
-        // Retrograde moves stay in the same material table,
-        // so only empty origins are possible.
-        let excluded = if backwards { occupied } else { ours };
+        let excluded = match scan {
+            Scan::Moves => ours,
+            // Retrograde moves stay in the same material table.
+            Scan::Origins => occupied,
+            // Keep friendly blockers too. They are defended.
+            // Discarding empty squares also drops the
+            // bishop's extra non-capturing step.
+            Scan::Attacks => !occupied,
+        };
         for rank in RANKS {
             for from in squares(ours & self.ranks[rank as usize]) {
                 let g = &GEOMETRY[from];
@@ -318,7 +333,8 @@ impl Board {
                     Queen => straight() | diagonal(),
                     // The extra orthogonal step cannot capture.
                     Bishop => diagonal() | (g.bishop_step & !occupied),
-                    Pawn if backwards => {
+                    Pawn if scan == Scan::Attacks => g.capture[side as usize],
+                    Pawn if scan == Scan::Origins => {
                         // A pawn could only have pushed from an
                         // empty square off the two back rows.
                         let home = if side == White { 1 } else { NROWS - 2 };
@@ -342,7 +358,7 @@ impl Board {
     pub fn movegen(&self, side: Color) -> Vec<Move> {
         let mut moves = Vec::with_capacity(16);
         let theirs = self.colors[side.opponent() as usize];
-        self.destinations(side, false, |moving, from, targets| {
+        self.destinations(side, Scan::Moves, |moving, from, targets| {
             for to in squares(targets) {
                 let target = 1 << to;
                 let captured = (theirs & target != 0).then(|| self.rank_at(target));
@@ -360,10 +376,28 @@ impl Board {
     /// Exact mobility needs no move list or capture lookups.
     pub fn move_count(&self, side: Color) -> usize {
         let mut count = 0;
-        self.destinations(side, false, |_, _, targets| {
+        self.destinations(side, Scan::Moves, |_, _, targets| {
             count += targets.count_ones() as usize
         });
         count
+    }
+
+    /// Occupied squares attacked or defended by this side.
+    fn attacks(&self, side: Color) -> u32 {
+        let mut attacked = 0;
+        self.destinations(side, Scan::Attacks, |_, _, targets| attacked |= targets);
+        attacked
+    }
+
+    /// Opposing non-kings we can capture that have no defender.
+    pub(super) fn hanging(&self, side: Color) -> impl Iterator<Item = Piece> + '_ {
+        let enemy = side.opponent();
+        let targets = self.colors[enemy as usize] & !self.ranks[King as usize];
+        let mut victims = targets & self.attacks(side);
+        if victims != 0 {
+            victims &= !self.attacks(enemy);
+        }
+        squares(victims).map(|s| self.piece_at(1 << s))
     }
 
     /// Whether the move captures or promotes.
@@ -416,7 +450,7 @@ impl Board {
     /// Return moves in forward orientation for the predecessor.
     pub fn unmovegen(&self, side: Color) -> Vec<Move> {
         let mut moves = Vec::new();
-        self.destinations(side, true, |moving, to, origins| {
+        self.destinations(side, Scan::Origins, |moving, to, origins| {
             for from in squares(origins) {
                 moves.push(Move {
                     from: from as u8,

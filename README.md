@@ -45,6 +45,26 @@ unless `--shuffle` is set.
     cargo run --release --features pieceboard --bin woodpieces \
         -- --analyze ab:6 --deterministic --ttable 18
 
+## Positional Evaluation
+
+The optional weights under `[position]` default to zero.
+
+* `center` adds a flat bonus in pawns for each non-king
+  piece on b3, c3, d3, b4, c4 or d4. The engine updates
+  this bonus along with material on every move.
+* `hanging` credits the side to move with a fraction of the
+  material value of the most valuable enemy non-king piece
+  it attacks that has no defender. The engine checks this
+  at search leaves. A loose piece (undefended and
+  unattacked) earns no bonus.
+
+The files `evals/center.toml`, `evals/hanging.toml` and
+`evals/center-hanging.toml` add these bonuses separately
+and together to `evals/mob-1.toml`. To try both, run
+
+    cargo run --release --bin woodpieces -- \
+        --analyze ab:6 --eval evals/center-hanging.toml
+
 ## Endgame Tables
 
 The `endgame` program builds endgame tables by retrograde

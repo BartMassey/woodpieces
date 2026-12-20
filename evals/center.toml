@@ -1,0 +1,17 @@
+# mob-1 with an untapered bonus for a non-king piece on
+# the b, c or d file of rank 3 or 4. Values are in pawns.
+[pieces]
+pawn = 1.0
+knight = 2.41
+bishop = 2.75
+rook = 2.78
+queen = 6.26
+
+[pawns]
+advanced = 1.0
+
+[mobility]
+moves = 0.1
+
+[position]
+center = 0.5
