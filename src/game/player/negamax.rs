@@ -17,6 +17,7 @@ use crate::ttable::*;
 
 use std::cell::RefCell;
 use std::cmp::*;
+use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::*;
 
@@ -88,43 +89,118 @@ fn one_ply_shorter(bound: PosnValue) -> PosnValue {
     }
 }
 
-/// Compute each part of the sort key once per move. In
-/// particular, decoding bitboard squares into file and row
-/// on every comparison is expensive when most moves tie.
-struct KeyedMove {
-    guess: Option<PosnValue>,
-    tactical: bool,
-    algebraic: u16,
+/// Captures and promotions. A king capture ends the game.
+/// Otherwise prefer the most valuable victim, breaking ties
+/// with the least valuable attacker (MVV-LVA). Add the
+/// material gained by promotion to the value of the victim.
+struct Tactical {
     m: Move,
+    king_capture: bool,
+    gain: f32,
+    attacker: f32,
 }
 
-impl KeyedMove {
-    fn new(board: &Board, m: Move, guess: Option<PosnValue>, deterministic: bool) -> Self {
-        Self {
-            guess,
-            tactical: board.changes_material(&m),
-            algebraic: if deterministic { m.algebraic_key() } else { 0 },
-            m,
+impl Tactical {
+    fn new(posn: &Posn, eval: &Eval, m: Move) -> Self {
+        let (source, dest) = posn.board.move_squares(&m, posn.on_move);
+        let Full(piece) = source else { unreachable!() };
+        let king_capture = dest.rank() == Some(King);
+        let mut gain = match dest {
+            Full(victim) if !king_capture => eval.piece_value(victim),
+            _ => 0.0,
+        };
+        if piece.rank.promotes_on(m.end().r) {
+            gain += eval.piece_value(Piece {
+                rank: Queen,
+                ..piece
+            }) - eval.piece_value(piece);
         }
+        let attacker = if piece.rank == King {
+            f32::INFINITY
+        } else {
+            eval.piece_value(piece)
+        };
+        Self {
+            m,
+            king_capture,
+            gain,
+            attacker,
+        }
+    }
+
+    fn priority(&self, other: &Self) -> Ordering {
+        self.king_capture
+            .cmp(&other.king_capture)
+            .then_with(|| self.gain.total_cmp(&other.gain))
+            .then_with(|| other.attacker.total_cmp(&self.attacker))
     }
 }
 
-/// Search the best transposition table guesses first. For
-/// equal guesses (including two missing entries), try captures
-/// and promotions before quiet moves.
-fn sort_moves(keyed: &mut [KeyedMove], deterministic: bool) {
-    if !deterministic {
-        // Preserve generation order or a deliberate shuffle
-        // among ties, without computing algebraic keys.
-        keyed.sort_by_key(|k| Reverse((k.guess, k.tactical)));
-    } else {
-        // Different board representations can generate the same
-        // moves in different orders. Letting that order break
-        // ties changes alpha-beta cutoffs and thus the amount
-        // of work in a fixed-depth comparison. Start and end
-        // uniquely identify a legal move, so stability is
-        // unnecessary once we include them in the key.
-        keyed.sort_unstable_by_key(|k| (Reverse((k.guess, k.tactical)), k.algebraic));
+/// Pick just the next move from a short list. Prefer the
+/// first of equal moves and leave the other ties in order.
+fn take_best<T>(moves: &mut Vec<T>, cmp: impl Fn(&T, &T) -> Ordering) -> Option<T> {
+    let (i, _) = moves
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| cmp(b, a))?;
+    Some(moves.remove(i))
+}
+
+/// Try tactical moves first. A cutoff here saves probing the
+/// transposition table for every quiet move. Of the remaining
+/// moves, try those with a table entry in order of promise,
+/// then the rest in their original order.
+struct MovePicker {
+    tactical: Vec<Tactical>,
+    guessed: Vec<(PosnValue, Move)>,
+    quiet: VecDeque<Move>,
+    probe: bool,
+}
+
+impl MovePicker {
+    fn new(posn: &Posn, eval: &Eval, mut moves: Vec<Move>, depth: usize) -> Self {
+        // Generation order differs between the boards. For
+        // reproducible tests, start with the same order before
+        // breaking ties in any of the three stages. Otherwise
+        // preserve generation order or a deliberate shuffle.
+        if eval.deterministic {
+            moves.sort_unstable_by_key(Move::algebraic_key);
+        }
+        let tactical = moves
+            .extract_if(.., |m| posn.board.changes_material(m))
+            .map(|m| Tactical::new(posn, eval, m))
+            .collect();
+        Self {
+            tactical,
+            guessed: Vec::new(),
+            quiet: moves.into(),
+            probe: depth >= 2,
+        }
+    }
+
+    /// Ask for each quiet move's table value just once, when
+    /// we reach the quiet moves. Passing a function lets the
+    /// recursive search update the table between calls.
+    fn next(&mut self, mut guess: impl FnMut(&Move) -> Option<PosnValue>) -> Option<Move> {
+        if let Some(t) = take_best(&mut self.tactical, Tactical::priority) {
+            return Some(t.m);
+        }
+        if self.probe {
+            self.probe = false;
+            self.quiet.retain(|m| {
+                if let Some(v) = guess(m) {
+                    // The table gives the opponent's value.
+                    self.guessed.push((v.negate(), m.to_owned()));
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+        if let Some((_, m)) = take_best(&mut self.guessed, |a, b| a.0.cmp(&b.0)) {
+            return Some(m);
+        }
+        self.quiet.pop_front()
     }
 }
 
@@ -357,26 +433,7 @@ impl NegamaxPlayer {
         if shuffle && !self.eval.deterministic {
             fastrand::shuffle(&mut moves);
         }
-        // An entry holds the child's value for the opponent,
-        // on move there, so a move's value for us is its negation.
-        let mut keyed = Vec::with_capacity(moves.len());
-        for m in moves {
-            let guess = match self.ttable {
-                Some(ref ttable) if depth >= 2 => {
-                    // Only the child's hash is needed for ordering.
-                    // A cutoff may spare us making this move at all.
-                    ttable.guess(posn.hash_after(&m)).map(|v| v.negate())
-                }
-                _ => None,
-            };
-            keyed.push(KeyedMove::new(
-                &posn.board,
-                m,
-                guess,
-                self.eval.deterministic,
-            ));
-        }
-        sort_moves(&mut keyed, self.eval.deterministic);
+        let mut picker = MovePicker::new(posn, &self.eval, moves, depth);
         // Late move pruning: past the limit, non-captures are
         // skipped, except while every move searched loses,
         // since then a skipped move might be the one that
@@ -393,16 +450,21 @@ impl NegamaxPlayer {
         let (move_alpha, move_beta) = (one_ply_shorter(alpha), one_ply_shorter(beta));
         let mut best_value = Loss(0);
         let mut best_move = None;
-        for KeyedMove { tactical, m, .. } in keyed {
-            if !tactical {
+        loop {
+            // Once the tactical list is empty, all remaining
+            // moves are quiet, including those with guesses.
+            if picker.tactical.is_empty() {
                 if let Some(limit) = late_limit
                     && quiet_searched >= limit
                     && !matches!(best_value, Loss(_))
                 {
-                    continue;
+                    break;
                 }
                 quiet_searched += 1;
             }
+            let Some(m) = picker.next(|m| self.ttable.as_ref()?.guess(posn.hash_after(m))) else {
+                break;
+            };
             let (result, undo) = posn.make_move(&m);
             let v = match result {
                 None => {
@@ -480,46 +542,70 @@ impl Player for NegamaxPlayer {
 mod tests {
     use super::*;
 
+    /// Exhaust the picker, recording the order in which it
+    /// would visit moves. Guess values are from the child's
+    /// point of view.
     #[test]
-    fn deterministic_order_breaks_ties() {
-        // The three quiet moves tie on both search keys.
-        // Two of them even have the same starting square.
+    fn move_order_and_deferred_guesses() {
         let posn: Posn = "1 W\nk..n.\n....P\n.....\n.....\nP..PP\n.N..K\n"
             .parse()
             .unwrap();
-        let moves = |deterministic| {
-            [
-                ("b1-c3", None),
-                ("e5-d6", None),
-                ("a2-a3", None),
-                ("d2-d3", Some(Draw)),
-                ("b1-a3", None),
-                ("e2-e3", Some(Win(3))),
-            ]
-            .map(|(name, guess)| {
-                KeyedMove::new(
-                    &posn.board,
-                    posn.parse_move(name).unwrap(),
-                    guess,
-                    deterministic,
-                )
-            })
+        let moves = [
+            "b1-c3", "e5-d6", "a2-a3", "d2-d3", "b1-a3", "e2-e3", "e5-e6",
+        ];
+        let pick = |deterministic, depth| {
+            let mut eval = Eval::default();
+            eval.deterministic = deterministic;
+            let moves = moves.map(|s| posn.parse_move(s).unwrap()).into();
+            let mut picker = MovePicker::new(&posn, &eval, moves, depth);
+            // The capturing promotion comes first, followed
+            // by the quiet promotion. Neither needs the table.
+            for name in ["e5-d6", "e5-e6"] {
+                let m = picker.next(|_| panic!("premature table probe")).unwrap();
+                assert_eq!(m.to_string(), name);
+            }
+            let mut probes = 0;
+            let mut names = Vec::new();
+            while let Some(m) = picker.next(|m| {
+                probes += 1;
+                match m.to_string().as_str() {
+                    "d2-d3" => Some(Draw),
+                    "e2-e3" => Some(Loss(3)),
+                    _ => None,
+                }
+            }) {
+                names.push(m.to_string());
+            }
+            assert_eq!(probes, if depth == 1 { 0 } else { 5 });
+            names
         };
-        let names = |moves: &[KeyedMove]| moves.iter().map(|k| k.m.to_string()).collect::<Vec<_>>();
-        let mut ordinary = moves(false);
-        sort_moves(&mut ordinary, false);
         assert_eq!(
-            names(&ordinary),
-            ["e2-e3", "d2-d3", "e5-d6", "b1-c3", "a2-a3", "b1-a3"]
+            pick(false, 1),
+            ["b1-c3", "a2-a3", "d2-d3", "b1-a3", "e2-e3"]
         );
+        assert_eq!(
+            pick(false, 2),
+            ["e2-e3", "d2-d3", "b1-c3", "a2-a3", "b1-a3"]
+        );
+        assert_eq!(pick(true, 2), ["e2-e3", "d2-d3", "a2-a3", "b1-a3", "b1-c3"]);
+    }
 
-        let mut moves = moves(true);
-        let expected = ["e2-e3", "d2-d3", "e5-d6", "a2-a3", "b1-a3", "b1-c3"];
-        sort_moves(&mut moves, true);
-        assert_eq!(names(&moves), expected);
-        moves.reverse();
-        sort_moves(&mut moves, true);
-        assert_eq!(names(&moves), expected);
+    #[test]
+    fn most_valuable_victim_then_least_valuable_attacker() {
+        let posn: Posn = "1 W\n..k..\n..R..\n..q..\n.P..p\n..R.R\n....K\n"
+            .parse()
+            .unwrap();
+        let moves = ["e2-e3", "c2-c4", "b3-c4", "c5-c6"];
+        let moves: Vec<_> = moves
+            .into_iter()
+            .map(|s| posn.parse_move(s).unwrap())
+            .collect();
+        let mut picker = MovePicker::new(&posn, &Eval::default(), moves, 1);
+        let mut names = Vec::new();
+        while let Some(m) = picker.next(|_| None) {
+            names.push(m.to_string());
+        }
+        assert_eq!(names, ["c5-c6", "b3-c4", "c2-c4", "e2-e3"]);
     }
 
     /// A side with no legal move loses, whatever the search.
