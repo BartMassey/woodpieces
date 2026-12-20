@@ -12,15 +12,13 @@
 //! Alpha-beta search finds a position's exact value only
 //! when that value falls inside the search window. Above
 //! the window it finds a lower bound, below it an upper
-//! bound, so each entry records which of these it holds,
-//! and a lookup uses an entry only when it settles the
-//! question the search is asking.
+//! bound. Keep both bounds so successive searches at the
+//! same depth can narrow the interval from either side.
+//! When the bounds meet, the score is exact.
 //!
 //! Save searches at every positive depth. Even a one-ply
 //! search can supply a cutoff or help order the next
-//! iteration. An entry is replaced by another for the same
-//! position unless it came from a deeper search, or holds
-//! an exact value at the same depth as a new bound.
+//! iteration. Prefer a deeper search of the same position.
 
 use crate::eval::*;
 
@@ -46,16 +44,25 @@ pub enum Bound {
 }
 pub use Bound::*;
 
-/// A ttable entry. XXX This could be compacted a lot.
+/// A probe either settles the search or supplies the
+/// window still worth searching.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Probe {
+    Cutoff(PosnValue),
+    Window(PosnValue, PosnValue),
+}
+
+/// Bounds from one position at one depth. An absent bound
+/// is different from a proven extreme such as Loss(0).
 #[derive(Clone, Copy)]
 #[allow(clippy::upper_case_acronyms)]
 pub struct TTEntry {
     /// Zobrist hash of the position represented.
     pub hash: u64,
-    /// Value of the position.
-    pub value: PosnValue,
-    /// What the value says about the true value.
-    pub bound: Bound,
+    /// Greatest lower bound found so far.
+    pub lower: Option<PosnValue>,
+    /// Least upper bound found so far.
+    pub upper: Option<PosnValue>,
     /// Depth of the search in plies from the current node.
     pub depth: usize,
     /// Parent move count for a one-ply search with estimated
@@ -63,6 +70,43 @@ pub struct TTEntry {
     /// have a different estimate. Its score still helps order
     /// moves, but only a matching count permits a cutoff.
     pub parent_moves: Option<u16>,
+}
+
+impl TTEntry {
+    /// Refine one side of the interval. Selective search
+    /// can change its mind on a retry. If bounds cross,
+    /// discard the conflicting old bound instead of treating
+    /// the empty interval as an exact score.
+    fn record(&mut self, value: PosnValue, bound: Bound) {
+        match bound {
+            Exact => {
+                self.lower = Some(value);
+                self.upper = Some(value);
+            }
+            Lower => {
+                if self.upper.is_some_and(|hi| value > hi) {
+                    self.upper = None;
+                }
+                self.lower = Some(self.lower.map_or(value, |lo| lo.max(value)));
+            }
+            Upper => {
+                if self.lower.is_some_and(|lo| value < lo) {
+                    self.lower = None;
+                }
+                self.upper = Some(self.upper.map_or(value, |hi| hi.min(value)));
+            }
+        }
+        // Draw and Playing(0) compare equal. If one bound is
+        // an estimate, the score is zero but the search has
+        // not proved a draw. ID must keep deepening.
+        if matches!(
+            (self.lower, self.upper),
+            (Some(Draw), Some(Playing(0))) | (Some(Playing(0)), Some(Draw))
+        ) {
+            self.lower = Some(Playing(0));
+            self.upper = Some(Playing(0));
+        }
+    }
 }
 
 /// Include the empty slot indicator in the size shown by the CLI.
@@ -113,55 +157,77 @@ impl TTable {
             return;
         }
         let i = self.compute_index(hash);
-        if let Some(ttentry) = self.contents[i]
-            && ttentry.hash == hash
+        let slot = &mut self.contents[i];
+        if let Some(entry) = slot
+            && entry.hash == hash
         {
-            // Keep what we have if it reaches further, or
-            // as far but exactly.
-            if ttentry.depth > depth
-                || (ttentry.depth == depth && ttentry.bound == Exact && bound != Exact)
-            {
+            if entry.depth > depth {
+                return;
+            }
+            // Only combine bounds on the same evaluation.
+            // A fresh depth or mobility estimate starts over.
+            if entry.depth == depth && entry.parent_moves == parent_moves {
+                if entry.lower != entry.upper || bound == Exact {
+                    entry.record(value, bound);
+                }
                 return;
             }
         }
-        self.contents[i] = Some(TTEntry {
+        let mut entry = TTEntry {
             hash,
-            value,
-            bound,
+            lower: None,
+            upper: None,
             depth,
             parent_moves,
-        });
+        };
+        entry.record(value, bound);
+        *slot = Some(entry);
     }
 
-    /// If this position was searched at least to `depth`
-    /// and the result settles its value for a search with window
-    /// `(alpha, beta)`, return the result. That is, return
-    /// an exact value, a lower bound at or above `beta`
-    /// (the search would cut off), or an upper bound at or
-    /// below `alpha` (no move here could reach `alpha`).
+    /// A sufficiently deep score can settle the caller's
+    /// question outright. Otherwise intersect the search
+    /// window with the bounds from this same depth. A bound
+    /// from another depth cannot be combined with the result
+    /// of the search we are about to do.
     pub fn lookup(
         &self,
         hash: u64,
-        (alpha, beta): (PosnValue, PosnValue),
+        (mut alpha, mut beta): (PosnValue, PosnValue),
         depth: usize,
         parent_moves: Option<u16>,
-    ) -> Option<PosnValue> {
-        let ttentry = self.entry(hash)?;
-        if ttentry.depth < depth || (ttentry.depth == 1 && ttentry.parent_moves != parent_moves) {
-            return None;
+    ) -> Probe {
+        use Probe::*;
+        let Some(entry) = self.entry(hash) else {
+            return Window(alpha, beta);
+        };
+        if entry.depth < depth || (entry.depth == 1 && entry.parent_moves != parent_moves) {
+            return Window(alpha, beta);
         }
-        match ttentry.bound {
-            Exact => Some(ttentry.value),
-            Lower if ttentry.value >= beta => Some(ttentry.value),
-            Upper if ttentry.value <= alpha => Some(ttentry.value),
-            _ => None,
+        if let Some(lo) = entry.lower {
+            if entry.upper == Some(lo) || lo >= beta {
+                return Cutoff(lo);
+            }
+            if entry.depth == depth {
+                alpha = alpha.max(lo);
+            }
         }
+        if let Some(hi) = entry.upper {
+            if hi <= alpha {
+                return Cutoff(hi);
+            }
+            if entry.depth == depth {
+                beta = beta.min(hi);
+            }
+        }
+        Window(alpha, beta)
     }
 
-    /// The stored value for `hash`, if any, whatever its
-    /// depth and bound: a guess, good for ordering moves.
+    /// A guess for ordering moves, whatever the depth. The
+    /// child is scored for our opponent, so an upper bound
+    /// on its score tells us what we can count on gaining.
     pub fn guess(&self, hash: u64) -> Option<PosnValue> {
-        self.entry(hash).map(|ttentry| ttentry.value)
+        let entry = self.entry(hash)?;
+        entry.upper.or(entry.lower)
     }
 
     /// The entry for `hash`, if there is one.
@@ -173,90 +239,154 @@ impl TTable {
     }
 }
 
-#[test]
-fn check_ttable_ops() {
-    let hash = 17;
-    let mut ttable = TTable {
-        contents: vec![None; 16],
-    };
-    let value = Playing(0);
-    let below = Playing(-100);
-    let above = Playing(100);
-    let open = (Loss(0), Win(0));
+#[cfg(test)]
+mod tests {
+    use super::Probe::*;
+    use super::*;
 
-    // An exact value settles any window, but only for
-    // searches no deeper than it.
-    ttable.insert(hash, value, Exact, 9, None);
-    assert!(ttable.lookup(hash, open, 9, None) == Some(value));
-    assert!(ttable.lookup(hash, (above, Win(0)), 8, None) == Some(value));
-    assert!(ttable.lookup(hash, open, 10, None).is_none());
-    assert!(ttable.guess(hash) == Some(value));
-    // A shallower search does not replace it.
-    ttable.insert(hash, above, Exact, 8, None);
-    assert!(ttable.lookup(hash, open, 9, None) == Some(value));
-    // Nor does a bound from a search of the same depth.
-    ttable.insert(hash, above, Lower, 9, None);
-    assert!(ttable.lookup(hash, open, 9, None) == Some(value));
+    const OPEN: (PosnValue, PosnValue) = (Loss(0), Win(0));
 
-    // A lower bound settles only windows it cuts off.
-    ttable.insert(hash, value, Lower, 10, None);
-    assert!(ttable.lookup(hash, (Loss(0), value), 10, None) == Some(value));
-    assert!(ttable.lookup(hash, (Loss(0), below), 10, None) == Some(value));
-    assert!(ttable.lookup(hash, (Loss(0), above), 10, None).is_none());
-
-    // An upper bound settles only windows it fails below.
-    ttable.insert(hash, value, Upper, 11, None);
-    assert!(ttable.lookup(hash, (value, Win(0)), 11, None) == Some(value));
-    assert!(ttable.lookup(hash, (above, Win(0)), 11, None) == Some(value));
-    assert!(ttable.lookup(hash, (below, Win(0)), 11, None).is_none());
-
-    // A different hash in the same slot is a miss.
-    let other = hash + 16;
-    assert!(ttable.guess(other).is_none());
-    ttable.insert(other, value, Exact, 0, None);
-    assert_eq!(ttable.guess(hash), Some(value));
-    ttable.insert(other, Win(1), Exact, 0, None);
-    assert_eq!(ttable.guess(other), Some(Win(1)));
-    assert!(ttable.guess(hash).is_none());
-}
-
-#[test]
-fn shallow_searches_supply_guesses_and_cutoffs() {
-    let mut table = TTable {
-        contents: vec![None; 4],
-    };
-    let open = (Loss(0), Win(0));
-    let value = Playing(25);
-    for depth in [1, 2] {
-        table.insert(0, value, Exact, depth, None);
-        table.insert(1, value, Lower, depth, None);
-        table.insert(2, value, Upper, depth, None);
-        for hash in 0..3 {
-            assert_eq!(table.guess(hash), Some(value));
-            assert_eq!(table.lookup(hash, open, depth + 1, None), None);
+    fn small_table() -> TTable {
+        TTable {
+            contents: vec![None; 4],
         }
-        assert_eq!(table.lookup(0, open, depth, None), Some(value));
-        assert_eq!(table.lookup(1, open, depth, None), None);
-        assert_eq!(table.lookup(1, (Loss(0), value), depth, None), Some(value));
-        assert_eq!(table.lookup(2, open, depth, None), None);
-        assert_eq!(table.lookup(2, (value, Win(0)), depth, None), Some(value));
     }
-}
 
-#[test]
-fn one_ply_mobility_depends_on_the_parent() {
-    let mut table = TTable {
-        contents: vec![None; 1],
-    };
-    let open = (Loss(0), Win(0));
-    let value = Playing(10);
-    table.insert(0, value, Exact, 1, Some(7));
-    assert_eq!(table.guess(0), Some(value));
-    for depth in [0, 1] {
-        assert_eq!(table.lookup(0, open, depth, Some(7)), Some(value));
-        assert_eq!(table.lookup(0, open, depth, Some(8)), None);
-        assert_eq!(table.lookup(0, open, depth, None), None);
+    #[test]
+    fn check_ttable_ops() {
+        let mut table = small_table();
+        let hash = 17;
+        let value = Playing(0);
+        table.insert(hash, value, Exact, 9, None);
+        // An exact value settles any window at this depth
+        // or shallower. Neither a shallower search nor a
+        // single bound at the same depth replaces it.
+        table.insert(hash, Playing(50), Exact, 8, None);
+        table.insert(hash, Playing(100), Lower, 9, None);
+        assert_eq!(table.lookup(hash, OPEN, 9, None), Cutoff(value));
+        assert_eq!(
+            table.lookup(hash, (Playing(5), Win(0)), 8, None),
+            Cutoff(value)
+        );
+        assert_eq!(table.lookup(hash, OPEN, 10, None), Window(Loss(0), Win(0)));
+        assert_eq!(table.guess(hash), Some(value));
+
+        // A different hash in the same slot is a miss.
+        let other = hash + 4;
+        assert!(table.guess(other).is_none());
+        table.insert(other, value, Exact, 0, None);
+        assert_eq!(table.guess(hash), Some(value));
+        table.insert(other, Win(1), Exact, 0, None);
+        assert_eq!(table.guess(other), Some(Win(1)));
+        assert!(table.guess(hash).is_none());
     }
-    table.insert(0, value, Exact, 2, None);
-    assert_eq!(table.lookup(0, open, 1, Some(8)), Some(value));
+
+    #[test]
+    fn bounds_tighten_from_both_sides() {
+        let mut table = small_table();
+        let (lo, hi) = (Playing(-25), Playing(50));
+        for depth in [1, 2] {
+            table.insert(0, lo, Lower, depth, None);
+            assert_eq!(table.guess(0), Some(lo));
+            assert_eq!(table.lookup(0, OPEN, depth, None), Window(lo, Win(0)));
+            table.insert(0, hi, Upper, depth, None);
+            // Neither weaker bound should displace a stronger one.
+            table.insert(0, Playing(-50), Lower, depth, None);
+            table.insert(0, Playing(75), Upper, depth, None);
+            assert_eq!(table.guess(0), Some(hi));
+            assert_eq!(table.lookup(0, OPEN, depth, None), Window(lo, hi));
+            assert_eq!(table.lookup(0, (Loss(0), lo), depth, None), Cutoff(lo));
+            assert_eq!(table.lookup(0, (hi, Win(0)), depth, None), Cutoff(hi));
+            assert_eq!(
+                table.lookup(0, (Draw, Playing(20)), depth, None),
+                Window(Draw, Playing(20))
+            );
+            assert_eq!(
+                table.lookup(0, OPEN, depth + 1, None),
+                Window(Loss(0), Win(0))
+            );
+            assert_eq!(
+                table.lookup(0, OPEN, depth - 1, None),
+                Window(Loss(0), Win(0))
+            );
+            table.insert(0, hi, Lower, depth, None);
+            assert_eq!(table.lookup(0, OPEN, depth, None), Cutoff(hi));
+        }
+    }
+
+    #[test]
+    fn complementary_searches_recover_the_full_score() {
+        use crate::player::{NegamaxMove, NegamaxPlayer};
+        use crate::posn::Posn;
+
+        let mut posn = Posn::initial();
+        let depth = 3;
+        let mut player = NegamaxPlayer::new(depth, true, posn.on_move, None);
+        player.eval.deterministic = true;
+        let NegamaxMove(_, score) = player.negamax(&mut posn, depth, OPEN) else {
+            panic!("expected a completed search");
+        };
+        player.ttable = Some(Box::new(TTable {
+            contents: vec![None; 1 << 14],
+        }));
+
+        // First prove we can reach this score. Then prove we
+        // cannot beat it. Neither window admits an exact result
+        // on its own. Both searches must return the same bound.
+        let below = (score.predecessor().unwrap(), score);
+        let above = (score, score.successor().unwrap());
+        for window in [below, above] {
+            let NegamaxMove(_, bound) = player.negamax(&mut posn, depth, window) else {
+                panic!("expected a completed search");
+            };
+            assert_eq!(bound, score);
+        }
+        let table = player.ttable.unwrap();
+        assert_eq!(table.lookup(posn.hash, OPEN, depth, None), Cutoff(score));
+    }
+
+    #[test]
+    fn bounds_meet_without_inventing_a_draw() {
+        let mut table = small_table();
+        table.insert(0, Draw, Upper, 3, None);
+        table.insert(0, Playing(0), Lower, 3, None);
+        assert!(matches!(table.lookup(0, OPEN, 3, None), Cutoff(Playing(0))));
+        table.insert(0, Draw, Exact, 3, None);
+        assert!(matches!(table.lookup(0, OPEN, 3, None), Cutoff(Draw)));
+        table.insert(0, Win(5), Lower, 4, None);
+        table.insert(0, Win(5), Upper, 4, None);
+        assert_eq!(table.lookup(0, OPEN, 4, None), Cutoff(Win(5)));
+    }
+
+    #[test]
+    fn incompatible_bounds_start_over() {
+        let mut table = small_table();
+        table.insert(0, Loss(6), Upper, 3, None);
+        table.insert(0, Loss(7), Lower, 3, None);
+        assert_eq!(table.lookup(0, OPEN, 3, None), Window(Loss(7), Win(0)));
+        table.insert(0, Loss(4), Upper, 3, None);
+        assert_eq!(table.lookup(0, OPEN, 3, None), Window(Loss(0), Loss(4)));
+    }
+
+    #[test]
+    fn one_ply_mobility_depends_on_the_parent() {
+        let mut table = small_table();
+        let value = Playing(10);
+        table.insert(0, value, Exact, 1, Some(7));
+        assert_eq!(table.guess(0), Some(value));
+        for depth in [0, 1] {
+            assert_eq!(table.lookup(0, OPEN, depth, Some(7)), Cutoff(value));
+            assert_eq!(
+                table.lookup(0, OPEN, depth, Some(8)),
+                Window(Loss(0), Win(0))
+            );
+            assert_eq!(table.lookup(0, OPEN, depth, None), Window(Loss(0), Win(0)));
+        }
+        table.insert(0, value, Upper, 1, Some(8));
+        assert_eq!(table.lookup(0, OPEN, 1, Some(8)), Window(Loss(0), value));
+        table.insert(0, value, Lower, 1, Some(9));
+        assert_eq!(table.lookup(0, OPEN, 1, Some(9)), Window(value, Win(0)));
+        table.insert(0, value, Exact, 2, None);
+        assert_eq!(table.lookup(0, OPEN, 1, Some(8)), Cutoff(value));
+    }
 }

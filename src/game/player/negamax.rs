@@ -448,13 +448,18 @@ impl NegamaxPlayer {
         } else {
             None
         };
-        // TTable prune. Note that a top-level prune is
-        // not useful, because there is no move there.
-        if !top_level
-            && let Some(ref ttable) = self.ttable
-            && let Some(value) = ttable.lookup(posn.hash, (alpha, beta), depth, parent_moves)
-        {
-            return NegamaxValue(value);
+        // The root must find a move, which the table does
+        // not store. Elsewhere a hit may settle the search
+        // or just narrow the window. Classify the result
+        // below against the window we actually searched.
+        let (alpha, beta) = match &self.ttable {
+            Some(table) if !top_level => {
+                match table.lookup(posn.hash, (alpha, beta), depth, parent_moves) {
+                    Probe::Cutoff(value) => return NegamaxValue(value),
+                    Probe::Window(a, b) => (a, b),
+                }
+            }
+            _ => (alpha, beta),
         };
         // Depth prune.
         if depth == 0 {
