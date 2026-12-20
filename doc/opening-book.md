@@ -1,14 +1,14 @@
 # Opening Book Plan
 Bart Massey and Claude, 2026-12-06
 
-For the threaded builder, checkpoints and first opening
-lines, see [Opening experiments](opening-search.md). The
+See the [book format](opening-book-format.md) for lookup
+rules and [opening experiments](opening-search.md) for
+the builder, checkpoints and opening lines. The
 original plan below predates the builder. The playing engine
 does not use a book yet.
 
-Wood Pieces has no opening book yet. This is the plan for
-building one. It is separate from the endgame tablebase
-(see `endgame/plan.md`): retrograde analysis cannot reach
+The book is separate from the endgame tablebase
+(see `endgame/plan.md`). Retrograde analysis cannot reach
 the 20-piece starting position, so a book has to come from
 forward deep search.
 

@@ -9,6 +9,7 @@
 //! which ones deserve more work.
 
 mod checkpoint;
+mod confidence;
 mod conspiracy;
 mod parallel;
 mod report;

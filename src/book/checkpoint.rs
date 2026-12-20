@@ -18,6 +18,7 @@ use std::path::Path;
 #[derive(Clone, Copy)]
 pub(super) enum Event {
     Expand(usize, Id),
+    ExtendBest,
     Score(Id, Value, usize),
 }
 
@@ -25,6 +26,7 @@ impl Event {
     fn parse(line: &str) -> Result<Self> {
         let fields: Vec<_> = line.split_whitespace().collect();
         Ok(match fields.as_slice() {
+            ["extend-best"] => Self::ExtendBest,
             ["expand", opening, id] => Self::Expand(opening.parse()?, id.parse()?),
             ["score", id, score, nodes] => {
                 let value = match *score {
@@ -87,6 +89,7 @@ impl Checkpoint {
 
     pub(super) fn record(&mut self, event: Event) -> Result<()> {
         match event {
+            Event::ExtendBest => writeln!(self.0, "extend-best")?,
             Event::Expand(opening, id) => writeln!(self.0, "expand\t{opening}\t{id}")?,
             Event::Score(id, score, nodes) => writeln!(self.0, "score\t{id}\t{score}\t{nodes}")?,
         }

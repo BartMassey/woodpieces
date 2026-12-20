@@ -20,6 +20,14 @@ struct Pending {
     edges: Vec<Edge>,
 }
 
+impl Pending {
+    fn ready(&self, book: &Book) -> bool {
+        self.edges
+            .iter()
+            .all(|e| book.nodes[e.child].initial.is_some())
+    }
+}
+
 struct Opening {
     root: Id,
     completed: usize,
@@ -29,6 +37,7 @@ struct Opening {
 pub(super) struct Build {
     book: Book,
     openings: Vec<Opening>,
+    extension: Option<Vec<Pending>>,
     searches: usize,
     nodes: usize,
 }
@@ -50,6 +59,7 @@ impl Build {
         Self {
             book,
             openings,
+            extension: None,
             searches: 0,
             nodes: 0,
         }
@@ -61,7 +71,7 @@ impl Build {
     /// the first to publish and then chooses again.
     fn choice(&self, index: usize) -> Option<Id> {
         let opening = self.openings.get(index)?;
-        if opening.pending.is_some() {
+        if self.extension.is_some() || opening.pending.is_some() {
             return None;
         }
         let id = if opening.completed == 0 {
@@ -75,10 +85,56 @@ impl Build {
             .then_some(id)
     }
 
+    /// Freeze the sample before any further scores arrive. For
+    /// each position with only leaf children, expand every tied
+    /// best move once. Shared continuations need just one job.
+    fn extend_best(&mut self) -> Result<()> {
+        ensure!(self.extension.is_none(), "extension already started");
+        ensure!(
+            self.openings.iter().all(|o| o.completed > 0),
+            "need complete coverage of the opening replies"
+        );
+        let book = &mut self.book;
+        let mut targets = std::collections::BTreeSet::new();
+        for &id in &book.expanded {
+            let node = &book.nodes[id];
+            if node.value.settled
+                || node
+                    .moves
+                    .iter()
+                    .any(|e| !book.nodes[e.child].moves.is_empty())
+            {
+                continue;
+            }
+            for e in &node.moves {
+                let v = book.nodes[e.child].value;
+                if !v.settled && v.cp == node.value.cp {
+                    targets.insert(e.child);
+                }
+            }
+        }
+        // An interrupted round may already be scoring one of
+        // these targets. Finish its original expansion once.
+        for p in self.openings.iter().filter_map(|o| o.pending.as_ref()) {
+            targets.remove(&p.parent);
+        }
+        self.extension = Some(
+            targets
+                .into_iter()
+                .map(|parent| Pending {
+                    parent,
+                    edges: book.children(parent, None),
+                })
+                .collect(),
+        );
+        Ok(())
+    }
+
     /// Replaying the same starts and scores reconstructs the
     /// same graph, including expansions still in progress.
     pub(super) fn apply(&mut self, event: Event) -> Result<()> {
         match event {
+            Event::ExtendBest => self.extend_best()?,
             Event::Expand(index, parent) => {
                 ensure!(
                     self.choice(index) == Some(parent),
@@ -108,20 +164,27 @@ impl Build {
         // children and need no worker at all.
         for opening in &mut self.openings {
             if let Some(p) = &opening.pending
-                && p.edges
-                    .iter()
-                    .all(|e| self.book.nodes[e.child].initial.is_some())
+                && p.ready(&self.book)
             {
                 let p = opening.pending.take().unwrap();
                 self.book.publish(p.parent, p.edges);
                 opening.completed += 1;
             }
         }
+        if let Some(pending) = &mut self.extension {
+            pending.retain_mut(|p| {
+                if !p.ready(&self.book) {
+                    return true;
+                }
+                self.book.publish(p.parent, std::mem::take(&mut p.edges));
+                false
+            });
+        }
         Ok(())
     }
 
     fn completed(&self) -> usize {
-        self.openings.iter().map(|o| o.completed).sum()
+        self.book.expanded.len() - 1
     }
 
     fn coordinate(
@@ -132,9 +195,11 @@ impl Build {
         results: mpsc::Receiver<Result<Event>>,
     ) -> Result<()> {
         ensure!(
-            self.openings
-                .iter()
-                .all(|o| o.completed + usize::from(o.pending.is_some()) <= rounds),
+            self.extension.is_some()
+                || self
+                    .openings
+                    .iter()
+                    .all(|o| o.completed + usize::from(o.pending.is_some()) <= rounds),
             "requested fewer rounds than the checkpoint already started"
         );
         let start = Instant::now();
@@ -190,7 +255,8 @@ impl Build {
             log.record(event)?;
         }
         ensure!(
-            self.openings.iter().all(|o| o.pending.is_none()),
+            self.openings.iter().all(|o| o.pending.is_none())
+                && self.extension.as_ref().is_none_or(Vec::is_empty),
             "incomplete expansion"
         );
         Ok(())
@@ -207,13 +273,36 @@ pub(crate) fn build(
     rounds: usize,
     threads: usize,
     resume: bool,
+    extend_best: bool,
 ) -> Result<()> {
     let eval = book_eval(eval);
     let (mut log, mut build) = Checkpoint::open(out, depth, eval, resume)?;
+    ensure!(
+        extend_best || build.extension.is_none(),
+        "this checkpoint is a fixed extension, use --resume --extend-best"
+    );
+    if extend_best && build.extension.is_none() {
+        build.apply(Event::ExtendBest)?;
+        log.record(Event::ExtendBest)?;
+    }
     eprintln!(
-        "Depth {depth}, {rounds} rounds, {threads} workers, {} saved searches",
+        "Depth {depth}, {threads} workers, {} saved searches",
         build.searches
     );
+    if let Some(pending) = &build.extension {
+        eprintln!(
+            "{} pending best continuations, {} outstanding searches",
+            pending.len(),
+            build
+                .book
+                .nodes
+                .iter()
+                .filter(|n| n.pos.ply() >= 2 && n.initial.is_none())
+                .count()
+        );
+    } else {
+        eprintln!("{rounds} rounds per opening");
+    }
     let (send_job, jobs) = mpsc::channel::<(Id, Posn)>();
     let jobs = Mutex::new(jobs);
     std::thread::scope(|scope| -> Result<()> {
@@ -246,7 +335,7 @@ pub(crate) fn build(
         drop(results);
         build.coordinate(rounds, &mut log, send_job, receive)
     })?;
-    report::single(out, &build.book)?;
+    report::single(out, &build.book, depth)?;
     println!(
         "{} expansions, {} positions, {} searches, {} search nodes",
         build.completed(),
@@ -288,7 +377,7 @@ mod tests {
         log.record(Event::Score(8, Value::estimate(1234), 10))?;
         drop(log);
 
-        build(&dir, eval, 2, 1, 2, true)?;
+        build(&dir, eval, 2, 1, 2, true, false)?;
         let (log, state) = Checkpoint::open(&dir, 2, eval, true)?;
         assert_eq!(state.searches, 49);
         assert_eq!(state.completed(), 7);
@@ -297,7 +386,7 @@ mod tests {
 
         let path = dir.join("checkpoint.tsv");
         let saved = fs::read(&path)?;
-        build(&dir, eval, 2, 1, 1, true)?;
+        build(&dir, eval, 2, 1, 1, true, false)?;
         assert_eq!(fs::read(path)?, saved);
         fs::remove_dir_all(dir)?;
         Ok(())
@@ -322,6 +411,37 @@ mod tests {
         assert!(build.choice(2).is_none());
         assert_eq!(build.searches, 7);
         assert!(build.apply(Event::Score(root, Value::DRAW, 1)).is_err());
+    }
+
+    #[test]
+    fn extension_freezes_ties_and_finishes_an_interrupted_round_once() {
+        let mut b = Build::new();
+        assert!(b.apply(Event::ExtendBest).is_err());
+        for i in 0..7 {
+            let replies = expand(&mut b, i);
+            for (k, id) in replies.into_iter().enumerate() {
+                let cp = if k < 2 { 0 } else { 1 };
+                b.apply(Event::Score(id, Value::estimate(cp), 1)).unwrap();
+            }
+        }
+        // Black has two tied best replies to each White move.
+        // One of those fourteen positions is already pending.
+        let _ = expand(&mut b, 0);
+        b.apply(Event::ExtendBest).unwrap();
+        assert_eq!(b.extension.as_ref().unwrap().len(), 13);
+        assert!(b.apply(Event::ExtendBest).is_err());
+        for id in 57..b.book.nodes.len() {
+            if b.book.nodes[id].initial.is_none() {
+                score(&mut b, id);
+            }
+        }
+        assert_eq!(b.completed(), 7 + 14);
+        for (i, o) in b.openings.iter().enumerate() {
+            assert!(b.choice(i).is_none());
+            for (k, reply) in b.book.nodes[o.root].moves.iter().enumerate() {
+                assert_eq!(b.book.nodes[reply.child].moves.is_empty(), k >= 2);
+            }
+        }
     }
 
     #[test]

@@ -72,6 +72,33 @@ start cold. A completed build writes two reports.
 Scores are signed centipawns for White. W, B and D denote
 settled results. A zero estimate is still open.
 
+### One more expansion at the edge of the book
+
+To check decisions that still rely entirely on direct search
+scores, copy the checkpoint to a new directory first.
+
+    mkdir book-extended
+    cp book-results/checkpoint.tsv book-extended/
+    cargo run --release --bin build-book -- \
+        --resume --extend-best --depth 4 --threads 4 \
+        --ttable 15 --eval evals/book.toml book-extended
+
+This takes one fixed sample. For each unsettled position
+whose children are all leaves, the builder expands every
+tied best continuation, including every legal reply. It
+shares transpositions and finishes any expansions already
+in flight. The sample stays fixed even if scores change.
+All seven openings must have their initial replies scored.
+
+The copied checkpoint records the start of the extension.
+Repeat the same command to resume it or regenerate reports.
+Use the original checkpoint for ordinary rounds.
+
+For the full graph schema, lookup rules, depth calculation
+and uncertainty trials, see the [book format][format].
+
+[format]: opening-book-format.md
+
 ## Comparing the two policies
 
 Passing both `--verify` and `--reference` selects the original
@@ -188,3 +215,51 @@ and `d2-d3`, all at −173.
 reply at +18 for White and `e5-e4` at +6. They also
 missed `e5-e4` against `c2-c3`. These disagreements
 are candidates for further investigation.
+
+## Depth-14 extension and confidence check
+
+The first hour yielded 104 interior positions. At 63 of
+these, every move led straight to a depth-14 leaf. We froze
+that cohort and extended all 81 best moves, including ties.
+They led to 79 distinct positions. We also finished the one
+pending expansion from the original checkpoint. The extended
+book has 1,627 positions, including 184 interior positions.
+
+For each of the 63 decisions, compare the original move and
+the updated recommendation against a fresh depth-16 MTD(f)
+search. Both used the same engine and rounded weights. For
+each recommended move we had every legal reply scored at
+depth 14, so we could compute its depth-16 value from those
+original scores. The reference searches did not change the
+book. Loss measures the shortfall from the best score, so an
+equally good move costs zero.
+
+| Recommendation | Optimal | Loss >10 cp | Mean | Max |
+|---|---:|---:|---:|---:|
+| Original | 45/63 | 4 | 2.16 | 40 |
+| Extended | 50/63 | 2 | 1.02 | 16 |
+
+All the improvement came from the 15 positions with tied
+leaders. Their total loss fell from 77 to 5 cp. After
+`a2-a3 a5-a4 d2-d3`, for example, Black had three tied
+moves. Algebraic order picked `b6-a5`. Expanding the ties
+found `d5-d4`, worth 40 cp more to Black at depth 16.
+
+| Extended uncertainty | Optimal | Loss >10 cp | Mean |
+|---|---:|---:|---:|
+| 0–10 cp | 35/43 | 0 | 0.67 |
+| Over 10 cp | 15/20 | 2 | 1.75 |
+
+The 10 cp cutoff caught both larger losses in this sample.
+There were too few such losses to establish a reliable
+cutoff. Four of the 26 moves with zero sensitivity still
+lost value at depth 16.
+
+On these 63 positions the sensitivity was exactly the gap
+between 20 cp and the lead over the runner-up, floored at
+zero. The graph calculation differs from that shortcut at
+13 other interior positions, including the start. The
+experiment leaves its additional value there untested.
+Treat the field as a measure of sensitivity for a book
+consumer to use alongside depth. It does not specify a
+probability or a mandatory rule for leaving book.

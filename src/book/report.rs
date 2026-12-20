@@ -6,15 +6,19 @@
 //! The graph and the two-ply report can be read without a
 //! running engine. Node numbers are local to each book.
 
+use super::confidence::{self, Estimate};
 use super::{Book, Id, Value};
 use std::fs::File;
 use std::io::{BufWriter, Result, Write};
 use std::path::Path;
 
-fn line(book: &Book, mut id: Id) -> String {
+fn line(book: &Book, mut id: Id, estimates: Option<&[Estimate]>) -> String {
     let mut moves = Vec::new();
     while !book.nodes[id].moves.is_empty() {
-        let edge = book.best(id);
+        let edge = match estimates {
+            Some(all) => &book.nodes[id].moves[all[id].choice.unwrap()],
+            None => book.best(id),
+        };
         moves.push(edge.mv.to_string());
         id = edge.child;
     }
@@ -29,7 +33,7 @@ pub(super) fn write(
     reference: &Book,
 ) -> Result<()> {
     let file = |what| File::create(out.join(format!("{name}-{what}.tsv"))).map(BufWriter::new);
-    graph(file("book")?, book, Some(before))?;
+    graph(file("book")?, book, Columns::Comparison(before))?;
     let mut replies = file("replies")?;
     writeln!(replies, "opening\treply\tdiscovery\tverified\treference")?;
     let mut changes = 0;
@@ -56,7 +60,7 @@ pub(super) fn write(
             before[first.child].to_string(),
             node.value.to_string(),
             check.value.to_string(),
-            line(book, first.child)
+            line(book, first.child, None)
         );
         for (reply, baseline) in node.moves.iter().zip(&check.moves) {
             assert_eq!(reply.mv, baseline.mv);
@@ -83,17 +87,25 @@ pub(super) fn write(
     Ok(())
 }
 
-fn graph(mut out: BufWriter<File>, book: &Book, before: Option<&[Value]>) -> Result<()> {
-    if before.is_some() {
-        writeln!(out, "id\tposition\tinitial\tdiscovery\tverified\tmoves")?;
-    } else {
-        writeln!(out, "id\tposition\tinitial\tvalue\tmoves")?;
-    }
+#[derive(Clone, Copy)]
+enum Columns<'a> {
+    Comparison(&'a [Value]),
+    Book(&'a [Estimate]),
+}
+
+fn graph(mut out: BufWriter<File>, book: &Book, columns: Columns<'_>) -> Result<()> {
+    let header = match columns {
+        Columns::Comparison(_) => "id\tposition\tinitial\tdiscovery\tverified\tmoves",
+        Columns::Book(_) => {
+            "id\tposition\tinitial\tvalue\tmoves\tdepth\tbest\tbest_depth\tuncertainty_cp"
+        }
+    };
+    writeln!(out, "{header}")?;
     for (id, node) in book.nodes.iter().enumerate() {
         let position = node.pos.to_string().trim_end().replace('\n', "/");
         let initial = node.initial.map(|v| v.to_string()).unwrap_or_default();
         write!(out, "{id}\t{position}\t{initial}\t")?;
-        if let Some(values) = before {
+        if let Columns::Comparison(values) = columns {
             write!(out, "{}\t", values[id])?;
         }
         write!(out, "{}\t", node.value)?;
@@ -103,6 +115,24 @@ fn graph(mut out: BufWriter<File>, book: &Book, before: Option<&[Value]>) -> Res
             }
             write!(out, "{}={}", edge.mv, edge.child)?;
         }
+        if let Columns::Book(all) = columns {
+            let estimate = all[id];
+            let depth = estimate.depth.map(|d| d.to_string()).unwrap_or_default();
+            let best = estimate
+                .choice
+                .map(|k| node.moves[k].mv.to_string())
+                .unwrap_or_default();
+            let best_depth = estimate
+                .choice
+                .and_then(|k| all[node.moves[k].child].depth)
+                .map(|d| (d + 1).to_string())
+                .unwrap_or_default();
+            let uncertainty = estimate
+                .uncertainty
+                .map(|v| v.to_string())
+                .unwrap_or_default();
+            write!(out, "\t{depth}\t{best}\t{best_depth}\t{uncertainty}")?;
+        }
         writeln!(out)?;
     }
     out.flush()
@@ -110,9 +140,14 @@ fn graph(mut out: BufWriter<File>, book: &Book, before: Option<&[Value]>) -> Res
 
 /// Publish complete reports. An interrupted extension leaves
 /// the previous graph available until its replacement is ready.
-pub(super) fn single(out: &Path, book: &Book) -> Result<()> {
+pub(super) fn single(out: &Path, book: &Book, depth: usize) -> Result<()> {
+    let estimates = confidence::estimate(book, depth);
     let tmp = out.join("relative-book.tmp");
-    graph(BufWriter::new(File::create(&tmp)?), book, None)?;
+    graph(
+        BufWriter::new(File::create(&tmp)?),
+        book,
+        Columns::Book(&estimates),
+    )?;
     std::fs::rename(tmp, out.join("relative-book.tsv"))?;
     let tmp = out.join("relative-replies.tmp");
     let mut replies = BufWriter::new(File::create(&tmp)?);
@@ -124,7 +159,7 @@ pub(super) fn single(out: &Path, book: &Book) -> Result<()> {
             "{}  {:>6}           {}",
             first.mv,
             node.value.to_string(),
-            line(book, first.child)
+            line(book, first.child, Some(&estimates))
         );
         for reply in &node.moves {
             let child = &book.nodes[reply.child];

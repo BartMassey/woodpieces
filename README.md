@@ -65,7 +65,8 @@ as the first ply. Use `ab:6` for direct alpha-beta or
 Each searching player gets a 96 MiB transposition table
 by default. `--ttable N` selects 2^N entries per player.
 The default is 22. Use `--ttable 0` to disable tables.
-See the [table size measurements][sizes].
+See the [transposition table layout](doc/ttable.md) and
+[table size measurements][sizes].
 
 [sizes]: testing/README.md#transposition-table-size
 
@@ -164,6 +165,17 @@ move of mobility 0.05. These weights change linearly to
 the usual 1.0 and 0.1 at 12 pieces, counting kings, and
 stay there. SEE uses the pawn price at the search leaf.
 
+## Opening Book
+
+The generated opening book is kept separately from
+the engine. See the [book format][book] for lookup rules,
+search depth and move sensitivity. [Opening experiments][build]
+describes how to build and validate a book. The playing
+engine does not yet consult it.
+
+[book]: doc/opening-book-format.md
+[build]: doc/opening-search.md
+
 ## Endgame Tables
 
 The `endgame` program builds endgame tables by retrograde
@@ -176,8 +188,8 @@ settled at depth one. All probes respect the move-40 rule.
 
 The tables for up to five pieces take 2.3 GB, too much for
 the repository. They are available on request: ask Bart.
-Plans for publishing them are in
-`doc/endgame/distribution.md`.
+See the [table file format](doc/endgame/format.md) and
+[distribution plans](doc/endgame/distribution.md).
 
 You can also build them yourself. This builds and verifies
 every table with up to five pieces, one table per CPU at a

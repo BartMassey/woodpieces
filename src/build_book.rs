@@ -37,6 +37,11 @@ fn main() -> Result<()> {
     opts.optopt("", "depth", "search plies (default 14)", "N");
     opts.optopt("", "rounds", "expansions per opening (default 16)", "N");
     opts.optopt("", "threads", "search workers (default 12)", "N");
+    opts.optflag(
+        "",
+        "extend-best",
+        "expand best continuations once from a checkpoint",
+    );
     opts.optflag("", "resume", "continue a checkpoint in DIRECTORY");
     opts.optopt(
         "",
@@ -65,6 +70,11 @@ fn main() -> Result<()> {
     let rounds = args.opt_get_default("rounds", 16)?;
     let threads = args.opt_get_default("threads", 12)?;
     let resume = args.opt_present("resume");
+    let extend_best = args.opt_present("extend-best");
+    ensure!(
+        !extend_best || resume && !args.opt_present("rounds"),
+        "use --extend-best with --resume and without --rounds"
+    );
     let verify = args.opt_get::<usize>("verify")?;
     let reference = args.opt_get::<usize>("reference")?;
     ensure!(
@@ -104,7 +114,7 @@ fn main() -> Result<()> {
             "Up to {:.1} MiB of transposition tables",
             bytes as f64 * threads as f64 / 1048576.0
         );
-        book::build(&out, eval, depth, rounds, threads, resume)?;
+        book::build(&out, eval, depth, rounds, threads, resume, extend_best)?;
     }
     Ok(())
 }
