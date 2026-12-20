@@ -28,8 +28,7 @@ fn bit(at: Loc) -> u32 {
 }
 
 /// Visit squares from low to high, clearing the lowest bit
-/// each time. This also keeps floating point material sums
-/// in the same order as on the pieceboard.
+/// each time.
 fn squares(mut mask: u32) -> impl Iterator<Item = usize> {
     std::iter::from_fn(move || {
         if mask == 0 {

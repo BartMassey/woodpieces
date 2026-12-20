@@ -97,8 +97,8 @@ fn one_ply_shorter(bound: PosnValue) -> PosnValue {
 struct Tactical {
     m: Move,
     king_capture: bool,
-    gain: f32,
-    attacker: f32,
+    gain: i32,
+    attacker: i32,
 }
 
 impl Tactical {
@@ -108,7 +108,7 @@ impl Tactical {
         let king_capture = dest.rank() == Some(King);
         let mut gain = match dest {
             Full(victim) if !king_capture => eval.piece_value(victim),
-            _ => 0.0,
+            _ => 0,
         };
         if piece.rank.promotes_on(m.end().r) {
             gain += eval.piece_value(Piece {
@@ -117,7 +117,7 @@ impl Tactical {
             }) - eval.piece_value(piece);
         }
         let attacker = if piece.rank == King {
-            f32::INFINITY
+            i32::MAX
         } else {
             eval.piece_value(piece)
         };
@@ -132,8 +132,8 @@ impl Tactical {
     fn priority(&self, other: &Self) -> Ordering {
         self.king_capture
             .cmp(&other.king_capture)
-            .then_with(|| self.gain.total_cmp(&other.gain))
-            .then_with(|| other.attacker.total_cmp(&self.attacker))
+            .then_with(|| self.gain.cmp(&other.gain))
+            .then_with(|| other.attacker.cmp(&self.attacker))
     }
 }
 
@@ -365,13 +365,13 @@ impl NegamaxPlayer {
         posn: &mut Posn,
         depth: usize,
         (alpha, beta): (PosnValue, PosnValue),
-        score: f32,
+        score: i32,
         mobility: (Option<usize>, Option<usize>),
         killers: &mut [Killers],
     ) -> NegamaxResult {
         if unsafe { CHECK_INCREMENTAL_EVAL } {
             let full = self.eval.material(&posn.board, posn.on_move);
-            if (score - full).abs() > 1e-3 {
+            if score != full {
                 panic!("incremental value {} full value {}\n{}", score, full, posn);
             }
         }

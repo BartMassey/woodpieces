@@ -22,6 +22,11 @@ use std::io;
 use std::path::Path;
 use std::str::FromStr;
 
+/// Scores and pawn-denominated weights are in hundredths of
+/// a pawn. Accumulate in i32 so even large custom weights
+/// can cancel without overflowing or losing information.
+pub type Centipawns = i16;
+
 /// Value of current position.
 #[derive(Clone, Copy, Debug)]
 pub enum PosnValue {
@@ -33,7 +38,7 @@ pub enum PosnValue {
     Draw,
     /// Game is still in progress, with given estimated
     /// value.
-    Playing(f32),
+    Playing(Centipawns),
 }
 pub use self::PosnValue::*;
 
@@ -43,58 +48,23 @@ impl fmt::Display for PosnValue {
             Win(n) => write!(f, "+ [{}]", n),
             Loss(n) => write!(f, "- [{}]", n),
             Draw => write!(f, "="),
-            Playing(val) => write!(f, "{:+.2}", val),
+            Playing(val) => write!(f, "{:+.2}", f64::from(val) / 100.0),
         }
     }
 }
 
 impl Ord for PosnValue {
     fn cmp(&self, other: &Self) -> Ordering {
-        match *self {
-            Win(n) => match *other {
-                Win(m) => m.cmp(&n),
-                _ => Greater,
-            },
-            Loss(n) => match *other {
-                Loss(m) => n.cmp(&m),
-                _ => Less,
-            },
-            Draw => match *other {
-                Win(_) => Less,
-                Loss(_) => Greater,
-                Draw => Equal,
-                Playing(ov) => {
-                    if ov == 0.0 {
-                        Equal
-                    } else if ov < 0.0 {
-                        Greater
-                    } else {
-                        Less
-                    }
-                }
-            },
-            Playing(sv) => match *other {
-                Win(_) => Less,
-                Loss(_) => Greater,
-                Draw => {
-                    if sv == 0.0 {
-                        Equal
-                    } else if sv < 0.0 {
-                        Less
-                    } else {
-                        Greater
-                    }
-                }
-                Playing(ov) => {
-                    if sv < ov {
-                        Less
-                    } else if sv > ov {
-                        Greater
-                    } else {
-                        Equal
-                    }
-                }
-            },
+        match (*self, *other) {
+            (Win(n), Win(m)) => m.cmp(&n),
+            (Loss(n), Loss(m)) => n.cmp(&m),
+            (Win(_), _) | (_, Loss(_)) => Greater,
+            (Loss(_), _) | (_, Win(_)) => Less,
+            // Draw and Playing(0) tie, but only Draw is final.
+            (Draw, Draw) => Equal,
+            (Draw, Playing(v)) => 0.cmp(&v),
+            (Playing(v), Draw) => v.cmp(&0),
+            (Playing(v), Playing(w)) => v.cmp(&w),
         }
     }
 }
@@ -110,11 +80,11 @@ fn posnvalue_ord_tests() {
     let values = [
         Loss(1),
         Loss(2),
-        Playing(-1.0),
-        Playing(-0.5),
+        Playing(-100),
+        Playing(-50),
         Draw,
-        Playing(0.5),
-        Playing(1.0),
+        Playing(50),
+        Playing(100),
         Win(3),
         Win(2),
     ];
@@ -131,11 +101,11 @@ fn posnvalue_ord_tests() {
     }
     for &value in &values {
         if value < Draw {
-            assert!(value < Playing(0.0));
+            assert!(value < Playing(0));
         } else if value > Draw {
-            assert!(value > Playing(0.0));
+            assert!(value > Playing(0));
         } else {
-            assert!(value == Playing(0.0));
+            assert!(value == Playing(0));
         }
     }
 }
@@ -148,13 +118,52 @@ impl PartialEq for PosnValue {
 
 impl Eq for PosnValue {}
 
+/// Convert a decimal weight once, rounding ties away from
+/// zero. Compare in the original units at the halfway point:
+/// multiplying 1.005 by 100 first gives just under 100.5.
+fn scaled(value: f64, scale: f64) -> Result<i16, toml::de::Error> {
+    let whole = (value.abs() * scale).floor();
+    let up = value.abs() >= (whole + 0.5) / scale;
+    let rounded = (whole + f64::from(up)).copysign(value);
+    if !(f64::from(i16::MIN)..=f64::from(i16::MAX)).contains(&rounded) {
+        return Err(serde::de::Error::custom(format!(
+            "weight out of range: {value}"
+        )));
+    }
+    Ok(rounded as i16)
+}
+
+fn centipawns(pawns: f64) -> Result<Centipawns, toml::de::Error> {
+    scaled(pawns, 100.0)
+}
+
+/// A multiplier in thousandths. Keep e.g. 0.625 exact until
+/// we know the value of the piece or exchange it weights.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Weight(i16);
+
+impl Weight {
+    const SCALE: i64 = 1000;
+
+    fn new(value: f64) -> Result<Self, toml::de::Error> {
+        Ok(Self(scaled(value, Self::SCALE as f64)?))
+    }
+
+    fn apply(self, gain: i32) -> i32 {
+        let product = i64::from(self.0) * i64::from(gain);
+        ((product + product.signum() * (Self::SCALE / 2)) / Self::SCALE) as i32
+    }
+}
+
 /// Position evaluation weights. Each searching player owns
 /// an `Eval`, and its search keeps the evaluation of the
 /// position it is at up to date, move by move, with
 /// `move_delta()`.
 ///
 /// Weights files are TOML, and name each weight, so that a
-/// hand-edited file cannot get them mixed up. Every piece
+/// hand-edited file cannot get them mixed up. Pawn values
+/// round to centipawns and multipliers to thousandths on
+/// input. Halfway cases round away from zero. Every piece
 /// must be given; the other weights have defaults; nothing
 /// else may be given. This is `evals/original.toml`, the
 /// hand-picked values the engine used before it had any
@@ -208,18 +217,18 @@ impl Eq for PosnValue {}
 pub struct Eval {
     /// Material values of the pieces other than the king,
     /// indexed by rank.
-    piece_values: [f32; NRANKS - 1],
+    piece_values: [Centipawns; NRANKS - 1],
     /// Bonus for a pawn a step from promotion.
-    advanced_pawn: f32,
+    advanced_pawn: Centipawns,
     /// Bonus for occupying one of the six center squares.
-    center: f32,
+    center: Centipawns,
     /// Fraction of the best hanging capture's material value.
-    hanging: f32,
+    hanging: Weight,
     /// Fraction of the best exchange gain for the mover.
-    see: f32,
+    see: Weight,
     /// Value of each legal move of the side on move beyond
     /// its opponent's.
-    mobility: f32,
+    mobility: Centipawns,
     /// Count legal moves at search leaves rather than
     /// estimate them.
     exact_mobility: bool,
@@ -253,9 +262,9 @@ struct EvalFile {
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields, default)]
 struct PositionValues {
-    center: f32,
-    hanging: f32,
-    see: f32,
+    center: f64,
+    hanging: f64,
+    see: f64,
 }
 
 /// The search settings in an evaluation weights file.
@@ -281,14 +290,14 @@ impl Default for SearchSettings {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, default)]
 struct MobilityValues {
-    moves: f32,
+    moves: f64,
     exact: bool,
 }
 
 impl Default for MobilityValues {
     fn default() -> Self {
         MobilityValues {
-            moves: Eval::DEFAULT.mobility,
+            moves: f64::from(Eval::DEFAULT.mobility) / 100.0,
             exact: Eval::DEFAULT.exact_mobility,
         }
     }
@@ -298,13 +307,13 @@ impl Default for MobilityValues {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, default)]
 struct PawnValues {
-    advanced: f32,
+    advanced: f64,
 }
 
 impl Default for PawnValues {
     fn default() -> Self {
         PawnValues {
-            advanced: Eval::DEFAULT.advanced_pawn,
+            advanced: f64::from(Eval::DEFAULT.advanced_pawn) / 100.0,
         }
     }
 }
@@ -313,11 +322,11 @@ impl Default for PawnValues {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PieceValues {
-    pawn: f32,
-    knight: f32,
-    bishop: f32,
-    rook: f32,
-    queen: f32,
+    pawn: f64,
+    knight: f64,
+    bishop: f64,
+    rook: f64,
+    queen: f64,
 }
 
 /// Failure to read an evaluation weights file.
@@ -349,12 +358,18 @@ impl FromStr for Eval {
             search,
         } = toml::from_str(s)?;
         Ok(Eval {
-            piece_values: [p.pawn, p.knight, p.bishop, p.rook, p.queen],
-            advanced_pawn: pawns.advanced,
-            center: position.center,
-            hanging: position.hanging,
-            see: position.see,
-            mobility: mobility.moves,
+            piece_values: [
+                centipawns(p.pawn)?,
+                centipawns(p.knight)?,
+                centipawns(p.bishop)?,
+                centipawns(p.rook)?,
+                centipawns(p.queen)?,
+            ],
+            advanced_pawn: centipawns(pawns.advanced)?,
+            center: centipawns(position.center)?,
+            hanging: Weight::new(position.hanging)?,
+            see: Weight::new(position.see)?,
+            mobility: centipawns(mobility.moves)?,
             exact_mobility: mobility.exact,
             deterministic: search.deterministic,
             late_moves: search.late_moves,
@@ -367,12 +382,12 @@ impl Eval {
     /// The hand-picked weights the engine used before it had
     /// any weights but the pieces'.
     pub const ORIGINAL: Eval = Eval {
-        piece_values: [1.0, 1.5, 3.0, 4.0, 6.0],
-        advanced_pawn: 0.0,
-        center: 0.0,
-        hanging: 0.0,
-        see: 0.0,
-        mobility: 0.0,
+        piece_values: [100, 150, 300, 400, 600],
+        advanced_pawn: 0,
+        center: 0,
+        hanging: Weight(0),
+        see: Weight(0),
+        mobility: 0,
         exact_mobility: false,
         deterministic: false,
         late_moves: 0,
@@ -382,8 +397,8 @@ impl Eval {
     /// The weights used when none are given: the original
     /// piece values, with the default weights for the rest.
     pub const DEFAULT: Eval = Eval {
-        advanced_pawn: 1.0,
-        mobility: 0.1,
+        advanced_pawn: 100,
+        mobility: 10,
         ..Eval::ORIGINAL
     };
 
@@ -418,20 +433,20 @@ impl Eval {
 
     /// Material value of a piece. Should not be called with
     /// a King.
-    pub fn piece_value(&self, piece: Piece) -> f32 {
+    pub fn piece_value(&self, piece: Piece) -> i32 {
         match piece.rank {
             King => panic!("king has no defined value"),
-            r => self.piece_values[r as usize],
+            r => i32::from(self.piece_values[r as usize]),
         }
     }
 
     /// A piece's material value and bonuses that depend only
     /// on its square. The same calculation serves a full
     /// evaluation and both ends of a move.
-    fn square_value(&self, square: Square, at: Loc) -> f32 {
+    fn square_value(&self, square: Square, at: Loc) -> i32 {
         match square {
-            Empty => 0.0,
-            Full(piece) if piece.rank == King => 0.0,
+            Empty => 0,
+            Full(piece) if piece.rank == King => 0,
             Full(piece) => {
                 let advanced_row = match piece.color {
                     White => NROWS - 2,
@@ -439,10 +454,10 @@ impl Eval {
                 };
                 let mut value = self.piece_value(piece);
                 if piece.rank == Pawn && at.r == advanced_row {
-                    value += self.advanced_pawn;
+                    value += i32::from(self.advanced_pawn);
                 }
                 if (2..=3).contains(&at.r) && (1..=3).contains(&at.c) {
-                    value += self.center;
+                    value += i32::from(self.center);
                 }
                 value
             }
@@ -451,8 +466,8 @@ impl Eval {
 
     /// Material and square bonuses for the given side, less
     /// those for its opponent.
-    pub fn material(&self, board: &Board, on_move: Color) -> f32 {
-        let mut value = 0.0;
+    pub fn material(&self, board: &Board, on_move: Color) -> i32 {
+        let mut value = 0;
         for (loc, piece) in board.pieces() {
             let sv = self.square_value(Full(piece), loc);
             if piece.color == on_move {
@@ -468,17 +483,18 @@ impl Eval {
     /// if that is better. At each step try the least valuable
     /// recapturer, and let that side decline a losing trade.
     /// Each recapture removes a piece, so the line is finite.
-    /// Infinity means a king capture, never a material score.
-    fn exchange_gain(&self, board: &Board, side: Color, m: &Move, floor: f32) -> f32 {
+    /// i32::MAX means a king capture, never a material score.
+    fn exchange_gain(&self, board: &Board, side: Color, m: &Move, floor: i32) -> i32 {
         let (source, dest) = board.move_squares(m, side);
         let mut gain = match dest {
-            Empty => 0.0,
-            Full(p) if p.rank == King => return f32::INFINITY,
+            Empty => 0,
+            Full(p) if p.rank == King => return i32::MAX,
             Full(p) => self.piece_value(p),
         };
         let landed = m.destination(source);
         if landed != source {
-            gain += self.piece_values[Queen as usize] - self.piece_values[Pawn as usize];
+            gain += i32::from(self.piece_values[Queen as usize])
+                - i32::from(self.piece_values[Pawn as usize]);
         }
 
         // A reply can only reduce the gain. Skip the rest
@@ -498,16 +514,19 @@ impl Eval {
                 unreachable!()
             };
             if p.rank == King {
-                f32::INFINITY
+                i32::MAX
             } else {
                 self.piece_value(p)
             }
         };
-        let reply = next
-            .recaptures(other, m.end())
-            .min_by(|a, b| cost(a).total_cmp(&cost(b)));
+        let reply = next.recaptures(other, m.end()).min_by_key(cost);
         if let Some(reply) = reply {
-            gain -= self.exchange_gain(&next, other, &reply, 0.0);
+            let cost = self.exchange_gain(&next, other, &reply, 0);
+            if cost == i32::MAX {
+                // Our king would be recaptured.
+                return floor;
+            }
+            gain -= cost;
         }
         gain.max(floor)
     }
@@ -515,8 +534,8 @@ impl Eval {
     /// Try each initial capture or promotion. Only the
     /// subsequent exchanges are restricted to one square.
     /// None means no legal move, zero means no gain.
-    fn best_exchange(&self, board: &Board, side: Color) -> Option<f32> {
-        let mut best = 0.0_f32;
+    fn best_exchange(&self, board: &Board, side: Color) -> Option<i32> {
+        let mut best = 0;
         let any = board.visit_tactical(side, |m| {
             best = self.exchange_gain(board, side, &m, best);
         });
@@ -536,52 +555,55 @@ impl Eval {
     pub fn evaluate(
         &self,
         posn: &Posn,
-        material: f32,
+        material: i32,
         estimates: (Option<usize>, Option<usize>),
     ) -> PosnValue {
         let board = &posn.board;
         let on_move = posn.on_move;
         let mut value = material;
-        if self.mobility != 0.0 {
+        if self.mobility != 0 {
             let count = |estimate: Option<usize>, color: Color| match estimate {
                 Some(n) if !self.exact_mobility => n,
                 _ => board.move_count(color),
             };
-            let own = count(estimates.0, on_move) as f32;
-            let theirs = count(estimates.1, on_move.opponent()) as f32;
-            value += self.mobility * (own - theirs);
+            let own = count(estimates.0, on_move) as i32;
+            let theirs = count(estimates.1, on_move.opponent()) as i32;
+            value += i32::from(self.mobility) * (own - theirs);
         }
-        if self.hanging != 0.0 {
+        if self.hanging != Weight(0) {
             // Only the side on move can cash in a threat now,
             // and it can take at most one piece this turn.
             let best = board
                 .hanging(on_move)
                 .map(|piece| self.piece_value(piece))
-                .fold(0.0, f32::max);
-            value += self.hanging * best;
+                .fold(0, i32::max);
+            value += self.hanging.apply(best);
         }
-        if self.see != 0.0 {
+        if self.see != Weight(0) {
             // Only the mover can start an exchange now.
             // We may save a threatened piece before the
             // opponent has a chance to take it.
             let Some(gain) = self.best_exchange(board, on_move) else {
                 return Loss(0);
             };
-            if gain.is_infinite() {
+            if gain == i32::MAX {
                 return Win(1);
             }
             if on_move == Black && posn.move_num >= GAME_LENGTH {
                 return Draw;
             }
-            value += self.see * gain;
+            value += self.see.apply(gain);
         }
-        Playing(value)
+        // Keep even extreme custom evaluations negatable.
+        // Only the final score is limited, never a move delta.
+        let limit = i32::from(Centipawns::MAX);
+        Playing(value.clamp(-limit, limit) as Centipawns)
     }
 
     /// Change in material and square bonuses for the mover.
     /// The move and undo record together describe both old
     /// squares, including the pawn in a promotion.
-    pub fn move_delta(&self, posn: &Posn, m: &Move, undo: &Undo) -> f32 {
+    pub fn move_delta(&self, posn: &Posn, m: &Move, undo: &Undo) -> i32 {
         let (source, dest) = undo.squares(m, posn.on_move.opponent());
         assert!(dest.rank() != Some(King));
         self.square_value(m.destination(source), m.end()) - self.square_value(source, m.start())
@@ -624,10 +646,10 @@ fn weights_file_errors() {
         .replace("advanced = 0.0", "advanced = 2.5")
         .parse()
         .unwrap();
-    assert_eq!(advanced.advanced_pawn, 2.5);
+    assert_eq!(advanced.advanced_pawn, 250);
     assert!(good.replace("advanced", "advance").parse::<Eval>().is_err());
     let mobile: Eval = good.replace("moves = 0.0", "moves = 0.25").parse().unwrap();
-    assert_eq!(mobile.mobility, 0.25);
+    assert_eq!(mobile.mobility, 25);
     assert!(good.replace("moves =", "move =").parse::<Eval>().is_err());
     let exact: Eval = format!("{}exact = true\n", good).parse().unwrap();
     assert!(exact.exact_mobility);
@@ -657,23 +679,41 @@ fn weights_file_errors() {
 }
 
 #[test]
+fn rounding_and_score_limits() {
+    assert_eq!(centipawns(1.005).unwrap(), 101);
+    assert_eq!(centipawns(-1.005).unwrap(), -101);
+    assert_eq!(centipawns(1.0049).unwrap(), 100);
+    assert_eq!(Weight::new(-0.625).unwrap().apply(300), -188);
+    assert_eq!(Playing(-101).to_string(), "-1.01");
+    assert_eq!(Playing(1).to_string(), "+0.01");
+    assert!(centipawns(f64::NAN).is_err());
+    assert!(centipawns(328.0).is_err());
+
+    let eval = Eval::ORIGINAL;
+    let posn = Posn::initial();
+    let score = |material| eval.evaluate(&posn, material, (None, None));
+    assert_eq!(score(40_000), Playing(Centipawns::MAX));
+    assert_eq!(score(-40_000).negate(), score(40_000));
+}
+
+#[test]
 fn center_occupation() {
     let eval: Eval = include_str!("../../evals/center.toml").parse().unwrap();
     let mut posn: Posn = "1 W\n.....\n.....\n..kp.\n.K...\n...P.\n.....\n"
         .parse()
         .unwrap();
     // Neither king counts. Black alone has a central pawn.
-    assert_eq!(eval.material(&posn.board, White), -0.5);
+    assert_eq!(eval.material(&posn.board, White), -50);
     let m = posn.parse_move("d2-d3").unwrap();
     let (_, undo) = posn.make_move(&m);
-    assert_eq!(eval.move_delta(&posn, &m, &undo), 0.5);
-    assert_eq!(eval.material(&posn.board, Black), 0.0);
+    assert_eq!(eval.move_delta(&posn, &m, &undo), 50);
+    assert_eq!(eval.material(&posn.board, Black), 0);
 }
 
 #[test]
 fn best_hanging_capture() {
     let mut eval: Eval = include_str!("../../evals/hanging.toml").parse().unwrap();
-    eval.mobility = 0.0;
+    eval.mobility = 0;
     // The c3 pawn attacks both b4 and d4. The rook also
     // attacks d4. Score just the more valuable victim, once.
     let board: Board = "....k\n.....\n.p.n.\n..P..\n...R.\nK....\n"
@@ -681,14 +721,14 @@ fn best_hanging_capture() {
         .unwrap();
     assert_eq!(board.hanging(White).count(), 2);
     let bonus = |eval: &Eval, board: &Board, side| {
-        eval.evaluate(&Posn::new(side, 1, board), 0.0, (None, None))
+        eval.evaluate(&Posn::new(side, 1, board), 0, (None, None))
     };
-    assert_eq!(bonus(&eval, &board, White), Playing(0.625 * 2.41));
-    assert_eq!(bonus(&eval, &board.flip(), Black), Playing(0.625 * 2.41));
+    assert_eq!(bonus(&eval, &board, White), Playing(151));
+    assert_eq!(bonus(&eval, &board.flip(), Black), Playing(151));
     // The choice follows the configured values, even when
     // the pawn is worth more than the knight.
-    eval.piece_values[Pawn as usize] = 3.0;
-    assert_eq!(bonus(&eval, &board, White), Playing(0.625 * 3.0));
+    eval.piece_values[Pawn as usize] = 300;
+    assert_eq!(bonus(&eval, &board, White), Playing(188));
 }
 
 #[test]
@@ -698,37 +738,37 @@ fn hanging_requires_attack_and_no_defense() {
         .unwrap();
     let bonus = |rows: &str| {
         let board: Board = rows.parse().unwrap();
-        eval.evaluate(&Posn::new(White, 1, &board), 0.0, (Some(0), Some(0)))
+        eval.evaluate(&Posn::new(White, 1, &board), 0, (Some(0), Some(0)))
     };
     // A loose queen. Neither a pawn push nor the extra
     // orthogonal bishop step is an attack.
     assert_eq!(
         bonus("....k\n.....\n.Bq..\n..P..\n.....\nK....\n"),
-        Playing(0.0)
+        Playing(0)
     );
     // The same two moves cannot defend a queen either.
     // Only its material value enters the bonus.
     assert_eq!(
         bonus("....k\n..p..\n.bq..\n.....\n..R..\nK....\n"),
-        Playing(0.625 * 6.26)
+        Playing(391)
     );
     // Defenses by a pawn, a sliding piece and a king.
     assert_eq!(
         bonus("....k\n.p...\n..q..\n.....\n..R..\nK....\n"),
-        Playing(0.0)
+        Playing(0)
     );
     assert_eq!(
         bonus("..r.k\n.....\n..q..\n.....\n..R..\nK....\n"),
-        Playing(0.0)
+        Playing(0)
     );
     assert_eq!(
         bonus(".....\n...k.\n..q..\n.....\n..R..\nK....\n"),
-        Playing(0.0)
+        Playing(0)
     );
     // An attack on the king is for search to resolve.
     assert_eq!(
         bonus("..k..\n.....\n.....\n.....\n..R..\nK....\n"),
-        Playing(0.0)
+        Playing(0)
     );
 }
 
@@ -736,8 +776,8 @@ fn hanging_requires_attack_and_no_defense() {
 fn only_the_mover_gets_the_best_exchange() {
     let eval: Eval = include_str!("../../evals/see.toml").parse().unwrap();
     let mut baseline: Eval = include_str!("../../evals/mob-1.toml").parse().unwrap();
-    assert_eq!(baseline.see, 0.0);
-    baseline.see = 1.0;
+    assert_eq!(baseline.see, Weight(0));
+    baseline.see = Weight(1000);
     assert_eq!(eval, baseline);
 
     // White can take either a pawn or a knight. Black can
@@ -746,28 +786,28 @@ fn only_the_mover_gets_the_best_exchange() {
         .parse()
         .unwrap();
     let bonus =
-        |side, board: &Board| eval.evaluate(&Posn::new(side, 1, board), 0.0, (Some(0), Some(0)));
-    assert_eq!(bonus(White, &board), Playing(2.41));
-    assert_eq!(bonus(Black, &board), Playing(1.0));
-    assert_eq!(bonus(Black, &board.flip()), Playing(2.41));
+        |side, board: &Board| eval.evaluate(&Posn::new(side, 1, board), 0, (Some(0), Some(0)));
+    assert_eq!(bonus(White, &board), Playing(241));
+    assert_eq!(bonus(Black, &board), Playing(100));
+    assert_eq!(bonus(Black, &board.flip()), Playing(241));
 
     // The pawn can take this rook only if Black is on move.
     let threatened: Board = "...k.\n.....\n.p...\n..R..\n.....\nK....\n"
         .parse()
         .unwrap();
-    assert_eq!(bonus(White, &threatened), Playing(0.0));
-    assert_eq!(bonus(Black, &threatened), Playing(2.78));
+    assert_eq!(bonus(White, &threatened), Playing(0));
+    assert_eq!(bonus(Black, &threatened), Playing(278));
 }
 
 #[test]
 fn exchange_leaf_results() {
     let mut eval = Eval::ORIGINAL;
-    eval.see = 1.0;
-    let score = |text: &str| eval.evaluate(&text.parse().unwrap(), 0.0, (None, None));
+    eval.see = Weight(1000);
+    let score = |text: &str| eval.evaluate(&text.parse().unwrap(), 0, (None, None));
     // A quiet promotion gains the difference in piece values.
     assert_eq!(
         score("1 W\nk....\n....P\n.....\n.....\n.....\nK....\n"),
-        Playing(5.0)
+        Playing(500)
     );
     // No legal move, as distinct from no profitable capture.
     assert_eq!(
@@ -791,48 +831,48 @@ fn static_exchanges() {
     let gain = |rows: &str, name: &str| {
         let posn: Posn = format!("1 W\n{rows}").parse().unwrap();
         let m = posn.parse_move(name).unwrap();
-        eval.exchange_gain(&posn.board, White, &m, f32::NEG_INFINITY)
+        eval.exchange_gain(&posn.board, White, &m, i32::MIN)
     };
     // Rook takes pawn, pawn takes rook. With another rook
     // behind the first, the newly opened file wins a pawn back.
     assert_eq!(
         gain("....k\n...p.\n..p..\n..R..\n.....\nK....\n", "c3-c4"),
-        -3.0
+        -300
     );
     assert_eq!(
         gain("....k\n...p.\n..p..\n..R..\n.....\nK.R..\n", "c3-c4"),
-        -2.0
+        -200
     );
     // Black recaptures with the pawn before the queen.
     assert_eq!(
         gain("....k\n.q.p.\n..p..\n.PR..\n.....\nK....\n", "c3-c4"),
-        -3.0
+        -300
     );
     // A bishop's orthogonal step cannot recapture.
     assert_eq!(
         gain("....k\n..b..\n..p..\n..R..\n.....\nK....\n", "c3-c4"),
-        1.0
+        100
     );
     // Quiet and capturing promotions, including a newly
     // promoted queen lost immediately to a rook.
     assert_eq!(
         gain("k..n.\n....P\n.....\n.....\n.....\nK....\n", "e5-e6"),
-        5.0
+        500
     );
     assert_eq!(
         gain("k..n.\n....P\n.....\n.....\n.....\nK....\n", "e5-d6"),
-        6.5
+        650
     );
     assert_eq!(
         gain("k.r..\n....P\n.....\n.....\n.....\nK....\n", "e5-e6"),
-        -1.0
+        -100
     );
 }
 
 #[test]
 fn move_delta_tracks_material() {
-    // Values chosen to be exact in binary, so that
-    // incremental and full sums agree exactly.
+    // Even with half-centipawn weights, incremental and
+    // full sums must agree exactly after every move.
     let eval: Eval = "[pieces]\n\
          pawn = 0.75\n\
          knight = 2.25\n\

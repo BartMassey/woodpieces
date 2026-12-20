@@ -164,9 +164,9 @@ fn check_ttable_ops() {
     let mut ttable = TTable {
         contents: vec![None; 16],
     };
-    let value = Playing(0.0);
-    let below = Playing(-1.0);
-    let above = Playing(1.0);
+    let value = Playing(0);
+    let below = Playing(-100);
+    let above = Playing(100);
     let open = (Loss(0), Win(0));
 
     // An exact value settles any window, but only for
