@@ -99,11 +99,11 @@ struct KeyedMove {
 }
 
 impl KeyedMove {
-    fn new(board: &Board, m: Move, guess: Option<PosnValue>) -> Self {
+    fn new(board: &Board, m: Move, guess: Option<PosnValue>, deterministic: bool) -> Self {
         Self {
             guess,
             tactical: board.changes_material(&m),
-            algebraic: m.algebraic_key(),
+            algebraic: if deterministic { m.algebraic_key() } else { 0 },
             m,
         }
     }
@@ -112,10 +112,10 @@ impl KeyedMove {
 /// Search the best transposition table guesses first. For
 /// equal guesses (including two missing entries), try captures
 /// and promotions before quiet moves.
-fn sort_moves(keyed: &mut [KeyedMove], shuffled: bool) {
-    if shuffled {
-        // A stable sort preserves the deliberate shuffle among
-        // ties. A coordinate tiebreaker would undo it.
+fn sort_moves(keyed: &mut [KeyedMove], deterministic: bool) {
+    if !deterministic {
+        // Preserve generation order or a deliberate shuffle
+        // among ties, without computing algebraic keys.
         keyed.sort_by_key(|k| Reverse((k.guess, k.tactical)));
     } else {
         // Different board representations can generate the same
@@ -206,10 +206,12 @@ impl NegamaxPlayer {
             posn.unmake_move(&m, &undo);
             let value = value?;
             // Table play bypasses the search sort and shuffle.
-            // Break equal wins or losses in the same algebraic
-            // order as an unshuffled search.
+            // Apply the same optional tiebreaker here too.
             if best.as_ref().is_none_or(|(other, b)| {
-                value > *b || (value == *b && m.algebraic_key() < other.algebraic_key())
+                value > *b
+                    || (self.eval.deterministic
+                        && value == *b
+                        && m.algebraic_key() < other.algebraic_key())
             }) {
                 best = Some((m, value));
             }
@@ -352,7 +354,7 @@ impl NegamaxPlayer {
         };
         let shuffle =
             (unsafe { SHUFFLE_TOP } && top_level) || (unsafe { SHUFFLE_MOVES } && self.ab);
-        if shuffle {
+        if shuffle && !self.eval.deterministic {
             fastrand::shuffle(&mut moves);
         }
         // An entry holds the child's value for the opponent,
@@ -367,9 +369,14 @@ impl NegamaxPlayer {
                 }
                 _ => None,
             };
-            keyed.push(KeyedMove::new(&posn.board, m, guess));
+            keyed.push(KeyedMove::new(
+                &posn.board,
+                m,
+                guess,
+                self.eval.deterministic,
+            ));
         }
-        sort_moves(&mut keyed, shuffle);
+        sort_moves(&mut keyed, self.eval.deterministic);
         // Late move pruning: past the limit, non-captures are
         // skipped, except while every move searched loses,
         // since then a skipped move might be the one that
@@ -474,33 +481,44 @@ mod tests {
     use super::*;
 
     #[test]
-    fn move_order_breaks_only_unshuffled_ties() {
+    fn deterministic_order_breaks_ties() {
         // The three quiet moves tie on both search keys.
         // Two of them even have the same starting square.
         let posn: Posn = "1 W\nk..n.\n....P\n.....\n.....\nP..PP\n.N..K\n"
             .parse()
             .unwrap();
-        let mut moves = [
-            ("b1-c3", None),
-            ("e5-d6", None),
-            ("a2-a3", None),
-            ("d2-d3", Some(Draw)),
-            ("b1-a3", None),
-            ("e2-e3", Some(Win(3))),
-        ]
-        .map(|(name, guess)| KeyedMove::new(&posn.board, posn.parse_move(name).unwrap(), guess));
+        let moves = |deterministic| {
+            [
+                ("b1-c3", None),
+                ("e5-d6", None),
+                ("a2-a3", None),
+                ("d2-d3", Some(Draw)),
+                ("b1-a3", None),
+                ("e2-e3", Some(Win(3))),
+            ]
+            .map(|(name, guess)| {
+                KeyedMove::new(
+                    &posn.board,
+                    posn.parse_move(name).unwrap(),
+                    guess,
+                    deterministic,
+                )
+            })
+        };
         let names = |moves: &[KeyedMove]| moves.iter().map(|k| k.m.to_string()).collect::<Vec<_>>();
-        sort_moves(&mut moves, true);
+        let mut ordinary = moves(false);
+        sort_moves(&mut ordinary, false);
         assert_eq!(
-            names(&moves),
+            names(&ordinary),
             ["e2-e3", "d2-d3", "e5-d6", "b1-c3", "a2-a3", "b1-a3"]
         );
 
+        let mut moves = moves(true);
         let expected = ["e2-e3", "d2-d3", "e5-d6", "a2-a3", "b1-a3", "b1-c3"];
-        sort_moves(&mut moves, false);
+        sort_moves(&mut moves, true);
         assert_eq!(names(&moves), expected);
         moves.reverse();
-        sort_moves(&mut moves, false);
+        sort_moves(&mut moves, true);
         assert_eq!(names(&moves), expected);
     }
 
@@ -561,6 +579,7 @@ mod tests {
         let mut tied: Posn = "1 W\n.....\n.....\n.....\n.K...\n..k.R\n.....\n"
             .parse()
             .unwrap();
+        players[0].eval.deterministic = true;
         let (m, value) = players[0].table_move(&mut tied).unwrap();
         assert_eq!(m.to_string(), "b3-c2");
         assert!(value == Win(1));

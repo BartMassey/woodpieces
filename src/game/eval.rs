@@ -185,7 +185,9 @@ impl Eq for PosnValue {}
 ///
 /// An optional `[search]` section holds search settings that
 /// go with the weights, so that each side of a self-play
-/// match can have its own. `late_moves` turns on late move
+/// match can have its own. `deterministic` disables shuffling
+/// and breaks ties algebraically for repeatable fixed-depth
+/// searches (default false). `late_moves` turns on late move
 /// pruning near the leaves (default 0, off), and
 /// `late_depth` says how near (default 2): see
 /// `late_move_limit()`.
@@ -208,6 +210,8 @@ pub struct Eval {
     /// Count legal moves at search leaves rather than
     /// estimate them.
     exact_mobility: bool,
+    /// Order tied moves algebraically and disable shuffling.
+    pub deterministic: bool,
     /// Late move pruning: non-captures searched per ply of
     /// remaining depth before the rest are skipped, or 0
     /// for none.
@@ -234,6 +238,7 @@ struct EvalFile {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, default)]
 struct SearchSettings {
+    deterministic: bool,
     late_moves: usize,
     late_depth: usize,
 }
@@ -241,6 +246,7 @@ struct SearchSettings {
 impl Default for SearchSettings {
     fn default() -> Self {
         SearchSettings {
+            deterministic: Eval::DEFAULT.deterministic,
             late_moves: Eval::DEFAULT.late_moves,
             late_depth: Eval::DEFAULT.late_depth,
         }
@@ -322,6 +328,7 @@ impl FromStr for Eval {
             advanced_pawn: pawns.advanced,
             mobility: mobility.moves,
             exact_mobility: mobility.exact,
+            deterministic: search.deterministic,
             late_moves: search.late_moves,
             late_depth: search.late_depth,
         })
@@ -336,6 +343,7 @@ impl Eval {
         advanced_pawn: 0.0,
         mobility: 0.0,
         exact_mobility: false,
+        deterministic: false,
         late_moves: 0,
         late_depth: 2,
     };
@@ -506,6 +514,11 @@ fn weights_file_errors() {
     assert!(good.replace("moves =", "move =").parse::<Eval>().is_err());
     let exact: Eval = format!("{}exact = true\n", good).parse().unwrap();
     assert!(exact.exact_mobility);
+    assert!(!mobile.deterministic);
+    let ordered: Eval = format!("{good}\n[search]\ndeterministic = true\n")
+        .parse()
+        .unwrap();
+    assert!(ordered.without_pruning().deterministic);
     let pruned: Eval = format!("{}[search]\nlate_moves = 3\n", good)
         .parse()
         .unwrap();

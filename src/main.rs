@@ -204,10 +204,12 @@ fn get_player(
 /// the file given with `--eval`, or else the original
 /// weights.
 fn load_eval(args: &Matches) -> anyhow::Result<Eval> {
-    match args.opt_str("eval") {
-        Some(path) => Eval::load(&path).map_err(|e| anyhow!("{}: {}", path, e)),
-        None => Ok(Eval::default()),
-    }
+    let mut eval = match args.opt_str("eval") {
+        Some(path) => Eval::load(&path).map_err(|e| anyhow!("{}: {}", path, e))?,
+        None => Eval::default(),
+    };
+    eval.deterministic |= args.opt_present("deterministic");
+    Ok(eval)
 }
 
 /// Dig the given color's player type out of the arguments
@@ -278,7 +280,9 @@ fn run_analyze(
     // alone would leave node counts dependent on the order in
     // which the board generates moves.
     let mut moves = posn.movegen();
-    moves.sort_unstable_by_key(Move::algebraic_key);
+    if eval.deterministic {
+        moves.sort_unstable_by_key(Move::algebraic_key);
+    }
     for m in moves {
         let (result, undo) = posn.make_move(&m);
         let value = match result {
@@ -292,7 +296,7 @@ fn run_analyze(
         posn.unmake_move(&m, &undo);
         results.push((value, m));
     }
-    // A stable sort keeps the algebraic order for equal scores.
+    // A stable sort keeps the search order for equal scores.
     results.sort_by_key(|(value, _)| *value);
     print!("{}", posn);
     for (v, m) in results {
@@ -349,6 +353,11 @@ fn run() -> anyhow::Result<()> {
     opts.optflag("", "genmoves", "generate moves for position and exit");
     opts.optflag("", "check-eval", "check incremental eval against full");
     opts.optflag("", "check-ab", "check ab-pruned search against full");
+    opts.optflag(
+        "",
+        "deterministic",
+        "disable shuffling and break search ties algebraically",
+    );
     opts.optflag("", "shuffle", "shuffle moves in ab");
     opts.optflag(
         "",

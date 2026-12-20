@@ -34,12 +34,16 @@ stores a piece or an empty square at each location.
 
 Omit `--features pieceboard` to build or test the default.
 Both builds use the same position, weights and table files.
-To compare fixed-depth searches, disable root shuffling
-and leave `--shuffle` off. Run the same analysis with and
-without the feature to compare the results.
+To compare fixed-depth searches, use `--deterministic`.
+It disables shuffling even with `--shuffle` and breaks ties
+in algebraic order on both boards. The same option is
+available per player as `deterministic = true` under
+`[search]` in a weights file. It is off by default.
+`--no-shuffle-top` alone leaves ties in generation order
+unless `--shuffle` is set.
 
     cargo run --release --features pieceboard --bin woodpieces \
-        -- --analyze ab:6 --no-shuffle-top --ttable 18
+        -- --analyze ab:6 --deterministic --ttable 18
 
 ## Endgame Tables
 
