@@ -443,6 +443,7 @@ impl NegamaxPlayer {
             assert!(!top_level);
             return NegamaxValue(self.eval.evaluate(posn, score, mobility));
         };
+        let remaining = plies_left(posn);
         // One ply above a leaf, the parent's move count is
         // still part of the leaf's estimated mobility. Two
         // plies up, both counts come from inside the search.
@@ -457,7 +458,7 @@ impl NegamaxPlayer {
         // below against the window we actually searched.
         let (alpha, beta) = match &self.ttable {
             Some(table) if !top_level => {
-                match table.lookup(posn.hash, (alpha, beta), depth, parent_moves) {
+                match table.lookup(posn.hash, (alpha, beta), depth, remaining, parent_moves) {
                     Probe::Cutoff(value) => return NegamaxValue(value),
                     Probe::Window(a, b) => (a, b),
                 }
@@ -514,7 +515,7 @@ impl NegamaxPlayer {
         let nmoves = moves.len();
         if nmoves == 0 {
             if let Some(ref mut ttable) = self.ttable {
-                ttable.insert(posn.hash, Loss(0), Exact, depth, parent_moves)
+                ttable.insert(posn.hash, Loss(0), Exact, depth, remaining, parent_moves)
             };
             if top_level {
                 return NegamaxMove(None, Loss(0));
@@ -617,7 +618,7 @@ impl NegamaxPlayer {
             } else {
                 Exact
             };
-            ttable.insert(posn.hash, best_value, bound, depth, parent_moves)
+            ttable.insert(posn.hash, best_value, bound, depth, remaining, parent_moves)
         };
         // Report.
         if top_level {
