@@ -203,10 +203,11 @@ impl Weight {
 /// go with the weights, so that each side of a self-play
 /// match can have its own. `deterministic` disables shuffling
 /// and breaks ties algebraically for repeatable fixed-depth
-/// searches (default false). `late_moves` turns on late move
-/// pruning near the leaves (default 0, off), and
-/// `late_depth` says how near (default 2): see
-/// `late_move_limit()`.
+/// searches (default false). `mtdf_two_plies` starts MTD(f)
+/// with the score from two plies ago (default false).
+/// `late_moves` turns on late move pruning near the leaves
+/// (default 0, off), and `late_depth` says how near
+/// (default 2): see `late_move_limit()`.
 ///
 /// ```toml
 /// [search]
@@ -234,6 +235,9 @@ pub struct Eval {
     exact_mobility: bool,
     /// Order tied moves algebraically and disable shuffling.
     pub deterministic: bool,
+    /// Guess from the last iteration of the same parity
+    /// when possible, instead of the most recent score.
+    pub mtdf_two_plies: bool,
     /// Late move pruning: non-captures searched per ply of
     /// remaining depth before the rest are skipped, or 0
     /// for none.
@@ -272,6 +276,7 @@ struct PositionValues {
 #[serde(deny_unknown_fields, default)]
 struct SearchSettings {
     deterministic: bool,
+    mtdf_two_plies: bool,
     late_moves: usize,
     late_depth: usize,
 }
@@ -280,6 +285,7 @@ impl Default for SearchSettings {
     fn default() -> Self {
         SearchSettings {
             deterministic: Eval::DEFAULT.deterministic,
+            mtdf_two_plies: Eval::DEFAULT.mtdf_two_plies,
             late_moves: Eval::DEFAULT.late_moves,
             late_depth: Eval::DEFAULT.late_depth,
         }
@@ -372,6 +378,7 @@ impl FromStr for Eval {
             mobility: centipawns(mobility.moves)?,
             exact_mobility: mobility.exact,
             deterministic: search.deterministic,
+            mtdf_two_plies: search.mtdf_two_plies,
             late_moves: search.late_moves,
             late_depth: search.late_depth,
         })
@@ -390,6 +397,7 @@ impl Eval {
         mobility: 0,
         exact_mobility: false,
         deterministic: false,
+        mtdf_two_plies: false,
         late_moves: 0,
         late_depth: 2,
     };
@@ -754,6 +762,11 @@ fn weights_file_errors() {
         .parse()
         .unwrap();
     assert!(ordered.without_pruning().deterministic);
+    assert!(!ordered.mtdf_two_plies);
+    let alternating: Eval = format!("{good}\n[search]\nmtdf_two_plies = true\n")
+        .parse()
+        .unwrap();
+    assert!(alternating.mtdf_two_plies);
     let pruned: Eval = format!("{}[search]\nlate_moves = 3\n", good)
         .parse()
         .unwrap();

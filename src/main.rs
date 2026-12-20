@@ -314,6 +314,7 @@ fn usage(opts: &Options) -> ! {
                       heuristic\n    \
                       negamax:<depth>\n    \
                       ab:<depth>\n    \
+                      id:<seconds> (MTD(f))\n    \
                       offer:<password>[:username[:host[:port]]]\n    \
                       accept:<game-id>:<password>\
                       [:username[:host[:port]]]\n"

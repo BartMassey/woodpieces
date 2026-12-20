@@ -45,6 +45,31 @@ unless `--shuffle` is set.
     cargo run --release --features pieceboard --bin woodpieces \
         -- --analyze ab:6 --deterministic --ttable 18
 
+## Iterative Deepening
+
+On this branch the timed player (`id:SECONDS`) uses MTD(f).
+It searches one ply with a full alpha-beta window. At each
+greater depth it starts with the previous score and makes
+zero-window searches until the lower and upper bounds meet.
+It keeps the move that established the lower bound. The
+transposition table lets these searches reuse earlier work.
+
+    cargo run --release --bin woodpieces -- \
+        --white id:1 --black ab:4 --ttable 18
+
+If late move pruning produces contradictory bounds, the
+player retries that depth with a full window. On timeout it
+plays the last completed iteration's move. If even the first
+search times out, it finishes one ply without a timer.
+
+Scores can alternate between odd and even depths. To try
+guessing from the score two plies back, add this setting to
+the evaluation weights file passed to `--eval`. It defaults
+to false and takes effect from depth three.
+
+    [search]
+    mtdf_two_plies = true
+
 ## Positional Evaluation
 
 The optional weights under `[position]` default to zero.
@@ -106,7 +131,6 @@ Will possibly be done:
 * Heuristic time management
 * Think on opponent's time
 * Search Extensions
-* Zero-window search
 
 ---
 

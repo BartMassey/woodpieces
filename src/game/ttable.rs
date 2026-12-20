@@ -417,6 +417,25 @@ mod tests {
     }
 
     #[test]
+    fn iterative_search_with_table() {
+        use crate::player::{NegamaxMove, NegamaxPlayer, NextMove};
+
+        let mut posn = Posn::initial();
+        let mut player = NegamaxPlayer::new(3, true, posn.on_move, None);
+        player.eval.deterministic = true;
+        let NegamaxMove(_, score) = player.negamax(&mut posn, 3, OPEN) else {
+            panic!("incomplete reference search");
+        };
+        player.ttable = Some(Box::new(TTable::with_capacity(1 << 14)));
+        let NextMove(_, Some(value)) = player.deepen(&mut posn, 3) else {
+            panic!("incomplete iterative search");
+        };
+        assert_eq!(value, score);
+        let table = player.ttable.unwrap();
+        assert_eq!(table.lookup(posn.hash, OPEN, context(3)), Cutoff(score));
+    }
+
+    #[test]
     fn bounds_meet_without_inventing_a_draw() {
         let mut table = small_table();
         table.insert(0, Draw, Upper, context(3));
