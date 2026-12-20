@@ -832,7 +832,10 @@ mod tests {
         let mut posn: Posn = no_moves.parse().unwrap();
         let mut player = NegamaxPlayer::new(3, true, White, None);
         assert!(matches!(player.select_move(&mut posn), GameOver(Loss(0))));
-        let mut player = IDPlayer::new(Some(0.1), true, White, None);
+        let mut player = IDPlayer::new(
+            SearchLimit::MoveTime(std::time::Duration::from_millis(100)),
+            White,
+        );
         assert!(matches!(player.select_move(&mut posn), GameOver(Loss(0))));
     }
 

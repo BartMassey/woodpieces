@@ -140,3 +140,72 @@ policy of always allowing the extra time.
 These measurements are specific to the evaluator, move
 ordering, transposition table and search used here. Recheck
 them after substantial changes to those components.
+
+## Transposition table size
+
+We timed deterministic MTD(f) with the previous score on a
+Ryzen 9 3900X. The engine used release bitboards, no
+selective pruning and no disk tables. Experimental weights
+were 1, 2.5, 3, 3.25 and 6.5 for material, 0.1 for
+mobility and 1 for SEE. Pawn and mobility weights started
+at 0.85 and 0.05, reaching full value at 12 pieces.
+Up to 12 searches ran concurrently. The table has 24 bytes
+per slot.
+
+For each recorded game we replayed three successive turns
+of one player with the table retained between turns. The
+first turn was at ply 4, 7, 10, 13, 16, 19, 22 or 25.
+There were 24 games at depth 11 and 16 other games at
+depth 12. Table sizes ran in shuffled order. Each run
+started with an empty table. Search time excludes table
+allocation.
+
+The opening sample used 12 positions from the frontier
+of an experimental opening book, with a fresh table for
+each position. Each column gives the sum of search times
+divided by the total with the default 2^22 entries on
+the same positions. Smaller ratios are faster.
+
+Here lg is the exponent in `--ttable`. A dash marks an
+untested combination. The last two rows use a second run
+of the default for comparison at depths 11–13. Both
+default runs visited identical node counts.
+
+| lg | MiB | Game 11 | Game 12 | Book 13 | Book 14 |
+|---:|---:|---:|---:|---:|---:|
+| 16 | 1.5 | 7.12 | — | — | — |
+| 18 | 6 | 3.02 | — | — | — |
+| 20 | 24 | 1.10 | — | — | — |
+| 21 | 48 | 0.99 | 1.06 | — | — |
+| 22 | 96 | 1.00 | 1.00 | 1.00 | 1.00 |
+| 23 | 192 | 1.00 | 1.03 | 0.97 | — |
+| 24 | 384 | 1.03 | 1.07 | 0.83 | 0.84 |
+| 25 | 768 | 1.05 | 1.12 | 0.81 | — |
+| 26 | 1536 | 1.09 | 1.19 | 0.79 | 0.79 |
+| 27 | 3072 | 1.08 | 1.22 | 0.80 | 0.80 |
+
+The default took the least total time at depth 12. The
+larger tables searched more nodes on these recorded turns.
+Table scores affect move ordering as well as cutoffs, so
+a larger table can change which branches are searched.
+
+At depth 14 the mean search times for 96, 384, 1536 and
+3072 MiB were 60.3, 50.8, 47.8 and 48.5 seconds. Median
+allocation times were 0.04, 0.18, 0.69 and 1.38 seconds.
+Both largest sizes beat the default on 9 of 12 positions.
+These small samples differ in how the table is reused and
+which positions were searched. They cannot establish a
+general depth at which to switch sizes.
+
+### Search driver check
+
+With 96 MiB and a fresh table per opening position, direct
+alpha-beta took 3.05 seconds across 36 depth-8 searches.
+MTD(f) with iterative deepening took 1.84 seconds. At
+depth 12 on the first 12 of those positions the totals
+were 136.65 and 63.19 seconds respectively. This compares
+both the windowing and the iterative search.
+
+All scores agreed across drivers and table sizes at each
+depth. When moves differed, searching both continuations
+separately confirmed that they tied.

@@ -98,7 +98,7 @@ fn play_game(
 /// Construct a player for the given color with the given
 /// description. Searching players consult the endgame
 /// tables, if given.
-/// XXX If the analyzer, adjust the depth.
+/// Analysis already plays the first move before searching.
 fn get_player(
     name: &str,
     color: Color,
@@ -108,25 +108,9 @@ fn get_player(
 ) -> Option<Box<dyn Player>> {
     let tablebase = tablebase.cloned();
     let desc: Vec<&str> = name.split(':').collect();
-    let get_depth = || {
-        if desc.len() != 2 {
-            return None;
-        };
-        let depth = match desc[1].parse::<usize>() {
-            Ok(n) => {
-                if analyze {
-                    n - 1
-                } else {
-                    n
-                }
-            }
-            Err(_) => return None,
-        };
-        if depth == 0 {
-            eprintln!("depth must be positive");
-            return None;
-        };
-        Some(depth)
+    let get_depth = |s: &str| {
+        let depth = s.parse::<usize>().ok()?.checked_sub(usize::from(analyze))?;
+        (depth > 0).then_some(depth)
     };
     fn parse_remote<'a>(desc: &'a [&'a str]) -> Option<(&'a str, &'a str, &'a str, &'a str)> {
         if desc.is_empty() {
@@ -150,30 +134,9 @@ fn get_player(
             let player = NegamaxPlayer::new(1, false, color, None);
             Some(Box::new(player.with_tablebase(tablebase).with_eval(eval)))
         }
-        "negamax" | "ab" => {
-            if let Some(depth) = get_depth() {
-                let ab = desc[0] == "ab";
-                let tt = TTable::boxed();
-                let player = NegamaxPlayer::new(depth, ab, color, tt);
-                Some(Box::new(player.with_tablebase(tablebase).with_eval(eval)))
-            } else {
-                None
-            }
-        }
-        "id" => {
-            let time = match desc.as_slice() {
-                [_] if !analyze => None,
-                [_, seconds] => {
-                    let t = seconds.parse::<f32>().ok()?;
-                    if !t.is_finite() || t < 0.0 {
-                        return None;
-                    }
-                    Some(t)
-                }
-                _ => return None,
-            };
-            let tt = TTable::boxed();
-            let player = IDPlayer::new(time, true, color, tt);
+        "negamax" | "ab" if desc.len() == 2 => {
+            let depth = get_depth(desc[1])?;
+            let player = NegamaxPlayer::new(depth, desc[0] == "ab", color, TTable::boxed());
             Some(Box::new(player.with_tablebase(tablebase).with_eval(eval)))
         }
         "offer" => {
@@ -210,7 +173,22 @@ fn get_player(
                 None
             }
         }
-        _ => None,
+        _ => {
+            let limit = match desc.as_slice() {
+                ["id"] if !analyze => SearchLimit::GameClock,
+                ["id", seconds] => {
+                    let t = seconds.parse::<f32>().ok()?;
+                    if !t.is_finite() || t < 0.0 {
+                        return None;
+                    }
+                    SearchLimit::MoveTime(Duration::from_millis((t * 1000.0).ceil() as u64))
+                }
+                [depth] | ["mtdf", depth] => SearchLimit::Depth(get_depth(depth)?),
+                _ => return None,
+            };
+            let player = IDPlayer::new(limit, color);
+            Some(Box::new(player.with_tablebase(tablebase).with_eval(eval)))
+        }
     }
 }
 
@@ -226,30 +204,6 @@ fn load_eval(args: &Matches) -> anyhow::Result<Eval> {
     Ok(eval)
 }
 
-/// Dig the given color's player type out of the arguments
-/// and construct the player.
-fn select_player(
-    opts: &Options,
-    args: &Matches,
-    color_arg: &str,
-    tablebase: Option<&SharedTablebase>,
-    eval: Eval,
-) -> Box<dyn Player> {
-    let color = match color_arg {
-        "white" => White,
-        "black" => Black,
-        _ => panic!("bad color {}", color_arg),
-    };
-    let name = match args.opt_str(color_arg) {
-        Some(s) => s,
-        None => usage(opts),
-    };
-    match get_player(&name, color, false, tablebase, eval) {
-        Some(p) => p,
-        None => usage(opts),
-    }
-}
-
 /// Run a game and display the game result.
 fn run_game(
     posn: &mut Posn,
@@ -259,22 +213,28 @@ fn run_game(
 ) -> anyhow::Result<()> {
     let eval = load_eval(args)?;
     let players = [args.opt_str("white"), args.opt_str("black")];
+    if players.iter().all(Option::is_none) && !args.opt_present("clock") {
+        usage(opts);
+    }
+    let [white, black] = players.map(|name| name.unwrap_or_else(|| "id".into()));
     let mut clock = args
         .opt_str("clock")
         .as_deref()
         .map(game_clock)
         .transpose()?;
-    if players
-        .iter()
-        .flatten()
+    if [&white, &black]
+        .into_iter()
         .any(|p| p.starts_with("offer:") || p.starts_with("accept:"))
     {
         anyhow::ensure!(clock.is_none(), "IMCS supplies the game clock");
-    } else if players.iter().flatten().any(|p| p == "id") {
+    } else if white == "id" || black == "id" {
         clock.get_or_insert(Duration::from_secs(60));
     }
-    let white = select_player(opts, args, "white", tablebase, eval);
-    let black = select_player(opts, args, "black", tablebase, eval);
+    let player = |name: &str, color| {
+        get_player(name, color, false, tablebase, eval).unwrap_or_else(|| usage(opts))
+    };
+    let white = player(&white, White);
+    let black = player(&black, Black);
     let result = play_game(posn, white, black, clock)?;
     match result {
         Some(color) => displayln!("{} wins", color),
@@ -341,8 +301,9 @@ fn usage(opts: &Options) -> ! {
                       human\n    \
                       random\n    \
                       heuristic\n    \
+                      <depth> or mtdf:<depth> (MTD(f), fixed depth)\n    \
                       negamax:<depth>\n    \
-                      ab:<depth>\n    \
+                      ab:<depth> (direct alpha-beta)\n    \
                       id (MTD(f), use the game clock)\n    \
                       id:<seconds> (MTD(f), fixed time per move)\n    \
                       offer:<password>[:username[:host[:port]]]\n    \
@@ -357,8 +318,8 @@ fn run() -> anyhow::Result<()> {
     // Parse arguments.
     let args: Vec<String> = env::args().collect();
     let mut opts = Options::new();
-    opts.optopt("", "white", "white player", "PLAYER");
-    opts.optopt("", "black", "black player", "PLAYER");
+    opts.optopt("", "white", "white player (default id)", "PLAYER");
+    opts.optopt("", "black", "black player (default id)", "PLAYER");
     opts.optopt(
         "",
         "clock",
@@ -385,7 +346,7 @@ fn run() -> anyhow::Result<()> {
         "ttable",
         &format!(
             "use a transposition table of 2**SIZE entries, {TTABLE_ENTRY_BYTES} bytes each \
-             (default 22; 0 for none)"
+             (default {DEFAULT_TTABLE_LG_SIZE}; 0 for none)"
         ),
         "SIZE",
     );
@@ -443,21 +404,14 @@ fn run() -> anyhow::Result<()> {
         unsafe { SHUFFLE_TOP = false };
     };
 
-    // Turn off ttables if desired.
-    if let Some(lg_size_str) = matches.opt_str("ttable") {
-        let lg_size = match lg_size_str.parse() {
-            Ok(s) => s,
-            Err(_) => usage(&opts),
-        };
-        unsafe { TTABLE_LG_SIZE = lg_size };
-    };
-
-    // Turn off hashing if desired. This also turns off
-    // ttables, by necessity.
+    // Without position hashes the table cannot identify hits.
+    let lg_size = matches.opt_get_default("ttable", DEFAULT_TTABLE_LG_SIZE)?;
     if matches.opt_present("no-hash") {
-        unsafe { TTABLE_LG_SIZE = 0 };
         USE_HASH.store(false, std::sync::atomic::Ordering::Relaxed);
-    };
+        TTable::configure(0)?;
+    } else {
+        TTable::configure(lg_size)?;
+    }
 
     // Open the endgame tables if asked for.
     let tablebase = match matches.opt_str("tablebase") {
@@ -500,6 +454,27 @@ fn main() {
         println!("woodpieces: {}", e);
         std::process::exit(1);
     }
+}
+
+#[test]
+fn analysis_counts_the_candidate_move_toward_the_depth() {
+    let mut posn = Posn::initial();
+    let mut eval = Eval::default();
+    eval.deterministic = true;
+    let mut analyze = |name| {
+        let mut player = get_player(name, White, true, None, eval)?;
+        match player.select_move(&mut posn) {
+            NextMove(_, v) => v,
+            GameOver(_) => panic!("expected an opening move"),
+        }
+    };
+    assert_eq!(analyze("0"), None);
+    assert_eq!(analyze("1"), None);
+    assert_eq!(analyze("mtdf:0"), None);
+    let score = analyze("4").unwrap();
+    assert_eq!(analyze("mtdf:4"), Some(score));
+    let mut direct = NegamaxPlayer::new(3, true, White, None);
+    assert!(matches!(direct.select_move(&mut posn), NextMove(_, Some(v)) if v == score));
 }
 
 #[test]

@@ -5,9 +5,9 @@
 
 //! MiniChess transposition tables.
 //!
-//! This ttable implementation uses Zobrist keying and
-//! random replacement. A collision of two 64-bit Zobrist
-//! keys could cause a false hit.
+//! Each Zobrist key indexes one slot. A different key
+//! mapping to that slot replaces its occupant. A collision
+//! of two 64-bit keys could cause a false hit.
 //!
 //! Alpha-beta search finds a position's exact value only
 //! when that value falls inside the search window. Above
@@ -24,12 +24,14 @@ use crate::eval::*;
 use crate::posn::{MAX_PLIES, Posn};
 use crate::tablebase::plies_left;
 
-/// Base-2 logarithm of the number of ttable entries, or 0
-/// for no ttable. Each player allocates its own table.
-/// XXX Cannot be bigger than 2**31 (2 billion entries)
-/// because Rust doesn't allow indexing a `Vector` with
-/// `u64` and 2**32 does not fit in a `u32`.
-pub static mut TTABLE_LG_SIZE: u32 = 22;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+/// Each player gets 2^22 slots, 96 MiB at 24 bytes per slot.
+pub const DEFAULT_TTABLE_LG_SIZE: u32 = 22;
+
+/// Set once by the CLI before creating players. Zero disables
+/// transposition tables, including when hashing is off.
+static TTABLE_LG_SIZE: AtomicU32 = AtomicU32::new(DEFAULT_TTABLE_LG_SIZE);
 
 /// What a stored value says about the true value of its
 /// position, searched to the stored depth.
@@ -155,12 +157,6 @@ pub struct TTable {
 }
 
 impl TTable {
-    /// Create a new ttable with `2**TTABLE_LG_SIZE` entries.
-    pub fn empty() -> TTable {
-        let size = 1 << unsafe { TTABLE_LG_SIZE };
-        Self::with_capacity(size)
-    }
-
     /// Make a table with a power-of-two number of slots.
     pub fn with_capacity(size: usize) -> Self {
         assert!(size.is_power_of_two());
@@ -176,14 +172,21 @@ impl TTable {
         self.conflicts
     }
 
-    /// Create a new ttable as by `empty()`, unless
-    /// `TTABLE_LG_SIZE` is 0.
+    /// Set the log size before creating any players. Reject
+    /// sizes that overflow a vector's addressable byte count.
+    pub fn configure(lg: u32) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            lg < usize::BITS && (1usize << lg) <= isize::MAX as usize / TTABLE_ENTRY_BYTES,
+            "transposition table size is too large"
+        );
+        TTABLE_LG_SIZE.store(lg, Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// Allocate the configured table for one searching player.
     pub fn boxed() -> Option<Box<TTable>> {
-        if unsafe { TTABLE_LG_SIZE } > 0 {
-            Some(Box::new(TTable::empty()))
-        } else {
-            None
-        }
+        let lg = TTABLE_LG_SIZE.load(Ordering::Relaxed);
+        (lg != 0).then(|| Box::new(Self::with_capacity(1 << lg)))
     }
 
     fn compute_index(&self, hash: u64) -> usize {

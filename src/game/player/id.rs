@@ -18,33 +18,37 @@ use crate::ttable::*;
 
 use std::time::Duration;
 
-/// ID player state.
+/// When to stop iterative deepening.
+#[derive(Clone, Copy)]
+pub enum SearchLimit {
+    /// Allocate time from the remaining game clock.
+    GameClock,
+    /// Allow a fixed amount of time per move.
+    MoveTime(Duration),
+    /// Search up to this depth or until the result is proven.
+    Depth(usize),
+}
+
+/// The default searching player uses MTD(f) for both timed
+/// and fixed-depth play.
 #[allow(clippy::upper_case_acronyms)]
 pub struct IDPlayer {
-    /// Time for each move. If this is not specified,
-    /// a heuristic will be used at each move.
-    search_duration: Option<Duration>,
-    /// The player under the hood plays negamax.
+    limit: SearchLimit,
     negamax_player: NegamaxPlayer,
 }
 
 impl IDPlayer {
-    /// Create a timed iterative deepening player.
-    pub fn new(
-        search_time: Option<f32>,
-        ab: bool,
-        color: Color,
-        ttable: Option<Box<TTable>>,
-    ) -> Self {
-        let player = NegamaxPlayer::new(1, ab, color, ttable);
-        let search_duration = search_time.map(|secs| {
-            let ms = (secs * 1000.0).ceil() as u64;
-            Duration::from_millis(ms)
-        });
-        IDPlayer {
-            search_duration,
-            negamax_player: player,
+    /// Create a player with its own transposition table.
+    pub fn new(limit: SearchLimit, color: Color) -> Self {
+        Self {
+            limit,
+            negamax_player: NegamaxPlayer::new(1, true, color, TTable::boxed()),
         }
+    }
+
+    /// Total nodes searched over all moves and iterations.
+    pub fn nodes_searched(&self) -> usize {
+        self.negamax_player.nodes_searched
     }
 
     /// Evaluate positions with the given weights.
@@ -67,11 +71,14 @@ impl Player for IDPlayer {
 
     fn select_with_clock(&mut self, posn: &mut Posn, remaining: Option<Duration>) -> MoveResult {
         let player = &mut self.negamax_player;
-        let timer = match (self.search_duration, remaining) {
-            (Some(limit), _) => Timer::fixed(limit),
-            (None, Some(left)) => Timer::managed(left, posn, player.nodes_searched),
-            // An IMCS game can be untimed.
-            (None, None) => Timer::fixed(Duration::from_millis(1500)),
+        let timer = match self.limit {
+            SearchLimit::Depth(depth) => return player.deepen(posn, depth),
+            SearchLimit::MoveTime(limit) => Timer::fixed(limit),
+            SearchLimit::GameClock => match remaining {
+                Some(left) => Timer::managed(left, posn, player.nodes_searched),
+                // An IMCS game can be untimed.
+                None => Timer::fixed(Duration::from_millis(1500)),
+            },
         };
         player.search_timer = Some(timer);
         let result = player.deepen(posn, usize::from(MAX_PLIES));
@@ -115,7 +122,9 @@ impl NegamaxPlayer {
             };
             match result {
                 NegamaxMove(Some(m), v) => {
-                    displayln!("depth {}: {} ({})", depth, m, v);
+                    if self.search_timer.is_some() {
+                        displayln!("depth {}: {} ({})", depth, m, v);
+                    }
                     if v.terminal() || depth == max_depth {
                         return NextMove(m, Some(v));
                     }
@@ -290,10 +299,42 @@ mod tests {
     }
 
     #[test]
+    fn fixed_depth_uses_mtdf_and_keeps_its_limit() {
+        let mut player = IDPlayer::new(SearchLimit::Depth(4), White);
+        assert!(player.negamax_player.ttable.is_some());
+        assert_eq!((1 << DEFAULT_TTABLE_LG_SIZE) * TTABLE_ENTRY_BYTES, 96 << 20);
+
+        // A king capture ends the first search after one ply.
+        // The next position must still get all four iterations.
+        let mut won: Posn = "1 W\nk....\nR....\n.....\n.....\n.....\n....K\n"
+            .parse()
+            .unwrap();
+        assert!(matches!(
+            player.select_move(&mut won),
+            NextMove(_, Some(Win(1)))
+        ));
+        assert_eq!(player.negamax_player.search_depth, 1);
+        let before = player.negamax_player.root_searches;
+        let mut posn = Posn::initial();
+        let NextMove(_, Some(score)) = player.select_move(&mut posn) else {
+            panic!("missing move");
+        };
+        assert_eq!(player.negamax_player.search_depth, 4);
+        assert!(player.negamax_player.root_searches - before > 4);
+        assert!(player.nodes_searched() > 0);
+        let mut direct = NegamaxPlayer::new(4, true, White, None);
+        assert!(matches!(direct.select_move(&mut posn), NextMove(_, Some(v)) if v == score));
+    }
+
+    #[test]
     fn short_clocks_finish_four_plies() {
         let mut posn = Posn::initial();
-        for (fixed, left) in [(None, 0), (None, 100), (Some(0.0), 0)] {
-            let mut player = IDPlayer::new(fixed, true, White, None);
+        for (limit, left) in [
+            (SearchLimit::GameClock, 0),
+            (SearchLimit::GameClock, 100),
+            (SearchLimit::MoveTime(Duration::ZERO), 0),
+        ] {
+            let mut player = IDPlayer::new(limit, White);
             let NextMove(m, Some(_)) =
                 player.select_with_clock(&mut posn, Some(Duration::from_millis(left)))
             else {

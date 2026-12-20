@@ -10,7 +10,7 @@ State University CS 442/542 course on Adversary Search.
 
 This is a work in progress.
 
-* Performs fixed-depth negamax alpha-beta pruned search.
+* Uses MTD(f) for timed and fixed-depth searches.
 * Plays on the Internet Minichess Server.
 * Plays with a game clock or a fixed time per move.
 * Has Transposition Tables with move ordering.
@@ -43,16 +43,29 @@ available per player as `deterministic = true` under
 unless `--shuffle` is set.
 
     cargo run --release --features pieceboard --bin woodpieces \
-        -- --analyze ab:6 --deterministic --ttable 18
+        -- --analyze 6 --deterministic
 
 ## Iterative Deepening
 
-The timed player uses MTD(f) with iterative deepening.
+The default player uses MTD(f) with iterative deepening.
 It searches one ply with a full alpha-beta window. At each
 greater depth it starts with the previous score and makes
 zero-window searches until the lower and upper bounds meet.
 It keeps the move that established the lower bound. The
 transposition table lets these searches reuse earlier work.
+
+Give a depth as a player name to search to that depth
+or until the result is proven. For example, `--analyze 6`
+and `--analyze mtdf:6` both count the move being analyzed
+as the first ply. Use `ab:6` for direct alpha-beta or
+`negamax:6` for unpruned search.
+
+Each searching player gets a 96 MiB transposition table
+by default. `--ttable N` selects 2^N entries per player.
+The default is 22. Use `--ttable 0` to disable tables.
+See the [table size measurements][sizes].
+
+[sizes]: testing/README.md#transposition-table-size
 
 If late move pruning produces contradictory bounds, the
 player retries that depth with a full window. An unfinished
@@ -68,10 +81,13 @@ to false and takes effect from depth three.
 
 ### Time management
 
-Use `id` to share time across a game. IMCS supplies the
-time left before each move. In local play, `--clock` gives
-each side a number of seconds, starting at the supplied
-position. It defaults to 60 seconds with `id`.
+Use `id` to share time across a game. An omitted player
+defaults to `id`, so `--white human` plays against the
+engine and `--clock 30` plays two timed engines.
+IMCS supplies the time left before each move. In local
+play, `--clock` gives each side a number of seconds,
+starting at the supplied position. It defaults to 60
+seconds with `id`.
 
     cargo run --release --bin woodpieces -- \
         --white id --black id --clock 30 --eval evals/see.toml
@@ -96,7 +112,7 @@ Use `id:SECONDS` for a fixed time per move, including in
 these searches too, even on a very short clock.
 
     cargo run --release --bin woodpieces -- \
-        --white id:1 --black ab:4 --ttable 18
+        --white id:1 --black 4
 
 In self-play, `--clock` sets an enforced game clock for
 both players and selects `id` unless `--player` is given.
@@ -131,14 +147,14 @@ The files `evals/center.toml`, `evals/hanging.toml` and
 and together to `evals/mob-1.toml`. To try both, run
 
     cargo run --release --bin woodpieces -- \
-        --analyze ab:6 --eval evals/center-hanging.toml
+        --analyze 6 --eval evals/center-hanging.toml
 
 `evals/see.toml` adds `see = 1.0` to `mob-1`. This credits
 the full gain at a search leaf. It leaves `hanging` off
 because SEE already counts undefended captures.
 
     cargo run --release --bin woodpieces -- \
-        --analyze ab:6 --eval evals/see.toml
+        --analyze 6 --eval evals/see.toml
 
 ## Endgame Tables
 
