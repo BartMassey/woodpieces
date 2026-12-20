@@ -5,8 +5,7 @@
 
 // Wood Pieces
 
-//! Iterative Deepening player. Uses a Negamax player
-//! for the actual negamax.
+//! Iterative deepening over windowed negamax.
 
 use crate::board::*;
 use crate::display::*;
@@ -28,14 +27,13 @@ pub struct IDPlayer {
 }
 
 impl IDPlayer {
-    /// Create a new negamax player.
+    /// Create a timed iterative deepening player.
     pub fn new(
         search_time: Option<f32>,
         ab: bool,
         color: Color,
         ttable: Option<Box<TTable>>,
     ) -> Self {
-        // XXX 1 is arbitrary here. Should be overwritten by ID.
         let player = NegamaxPlayer::new(1, ab, color, ttable);
         let search_duration = search_time.map(|secs| {
             let ms = (secs * 1000.0).ceil() as u64;
@@ -61,57 +59,59 @@ impl IDPlayer {
 }
 
 impl Player for IDPlayer {
-    /// Select a move based on negamax value at target depth.
+    /// Deepen until the timer expires or the game is decided.
     /// Expects to be called in an ongoing position.
     fn select_move(&mut self, posn: &mut Posn) -> MoveResult {
         let search_duration = self
             .search_duration
             .unwrap_or_else(|| panic!("no search time heuristic yet"));
         self.negamax_player.search_timer = Some((Instant::now(), search_duration));
-        // Iterative-deepening.
-        let mut depth = 1;
-        let mut last_result = None;
+        self.negamax_player.deepen(posn, usize::from(MAX_PLIES))
+    }
+}
+
+impl NegamaxPlayer {
+    /// Search successively deeper until a terminal score,
+    /// the requested positive depth, or the current timer
+    /// ends the search. Keep only completed iterations.
+    pub fn deepen(&mut self, posn: &mut Posn, max_depth: usize) -> MoveResult {
+        assert!(max_depth > 0);
+        assert_eq!(self.color, posn.on_move);
+        let open = (Loss(0), Win(0));
+        let mut last = None;
         let mut killers = Vec::new();
-        loop {
-            self.negamax_player.search_depth = depth;
-            // Borrow the last completed iteration's move. If
-            // this one times out we still have its full result.
-            let first = match &last_result {
+        for depth in 1..=max_depth {
+            self.search_depth = depth;
+            // Borrow the previous best move so a timeout can
+            // still return the entire last completed result.
+            let first = match &last {
                 Some(NextMove(m, _)) => Some(m),
                 _ => None,
             };
-            let negamax_result =
-                self.negamax_player
-                    .iteration(posn, depth, (Loss(0), Win(0)), &mut killers, first);
-            let (m, v) = match negamax_result {
-                NegamaxMove(None, Loss(0)) => {
-                    assert!(depth == 1);
-                    return GameOver(Loss(0));
-                }
-                NegamaxMove(None, v) => panic!("id no move with value {}", v),
+            let result = self.iteration(posn, depth, open, &mut killers, first);
+            let (m, v) = match result {
+                NegamaxMove(None, v) => return GameOver(v),
                 NegamaxMove(Some(m), v) => (m, v),
                 NegamaxValue(_) => panic!("id failed to choose a move"),
                 NegamaxTimeout => {
-                    if let Some(result) = last_result {
+                    if let Some(result) = last {
                         return result;
                     }
                     // Even the first iteration can time out.
-                    // Finish a single ply without a timer so
-                    // we always have a legal move to return.
-                    return NegamaxPlayer::new(1, true, posn.on_move, None)
-                        .with_tablebase(self.negamax_player.tablebase.clone())
-                        .with_eval(self.negamax_player.eval)
-                        .select_move(posn);
+                    // Finish one ply without a timer.
+                    let timer = self.search_timer.take();
+                    let fallback = self.select_move(posn);
+                    self.search_timer = timer;
+                    return fallback;
                 }
             };
             displayln!("depth {}: {} ({})", depth, m, v);
             let result = NextMove(m, Some(v));
-            // If we're done, we're done.
-            if v.terminal() {
+            if v.terminal() || depth == max_depth {
                 return result;
-            };
-            last_result = Some(result);
-            depth += 1;
+            }
+            last = Some(result);
         }
+        unreachable!()
     }
 }

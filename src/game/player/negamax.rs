@@ -52,6 +52,8 @@ pub struct NegamaxPlayer {
     pub check_ab: bool,
     /// Node count of current search.
     pub nodes_searched: usize,
+    /// Cumulative root attempts, including retries.
+    pub root_searches: usize,
     /// Start time and duration of current search, if ID.
     pub search_timer: Option<(Instant, Duration)>,
     /// Transposition table if desired.
@@ -286,6 +288,7 @@ impl NegamaxPlayer {
             color,
             check_ab: unsafe { CHECK_AB },
             nodes_searched: 0,
+            root_searches: 0,
             search_timer: None,
             ttable,
             tablebase: None,
@@ -378,6 +381,7 @@ impl NegamaxPlayer {
         killers: &mut Vec<Killers>,
         previous: Option<&Move>,
     ) -> NegamaxResult {
+        self.root_searches += 1;
         killers.resize_with(depth.min(usize::from(MAX_PLIES)), Killers::default);
         let score = self.eval.material(&posn.board, posn.on_move);
         self.search(
@@ -415,7 +419,8 @@ impl NegamaxPlayer {
         self.nodes_searched += 1;
         // Check for timeout.
         if let Some((start_time, search_duration)) = self.search_timer
-            && (self.nodes_searched.is_multiple_of(TIMER_CHECK_INTERVAL)
+            && (depth == self.search_depth
+                || self.nodes_searched.is_multiple_of(TIMER_CHECK_INTERVAL)
                 || self
                     .tablebase
                     .as_ref()
@@ -463,6 +468,7 @@ impl NegamaxPlayer {
                 color: self.color,
                 check_ab: false,
                 nodes_searched: 0,
+                root_searches: 0,
                 search_timer: None,
                 ttable: None,
                 tablebase: None,
@@ -635,6 +641,9 @@ impl Player for NegamaxPlayer {
         }
     }
 }
+
+#[cfg(test)]
+mod regression;
 
 #[cfg(test)]
 mod tests {
@@ -878,6 +887,7 @@ mod tests {
         assert!(value == Win(1));
 
         let mut posn = Posn::new(White, 1, &start);
+        regression::compare(&mut posn, Eval::default(), 2, Some(tablebase.clone()));
         let mut expected = Win(15);
         let mut plies = 0;
         loop {
