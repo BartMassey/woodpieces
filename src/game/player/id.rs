@@ -74,9 +74,15 @@ impl Player for IDPlayer {
         let mut killers = Vec::new();
         loop {
             self.negamax_player.search_depth = depth;
+            // Borrow the last completed iteration's move. If
+            // this one times out we still have its full result.
+            let first = match &last_result {
+                Some(NextMove(m, _)) => Some(m),
+                _ => None,
+            };
             let negamax_result =
                 self.negamax_player
-                    .iteration(posn, depth, (Loss(0), Win(0)), &mut killers);
+                    .iteration(posn, depth, (Loss(0), Win(0)), &mut killers, first);
             let (m, v) = match negamax_result {
                 NegamaxMove(None, Loss(0)) => {
                     assert!(depth == 1);

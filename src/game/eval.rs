@@ -542,6 +542,12 @@ impl Eval {
         any.then_some(best)
     }
 
+    /// Whether a leaf score can depend on move counts
+    /// inherited from earlier positions.
+    pub fn estimates_mobility(&self) -> bool {
+        self.mobility != 0 && !self.exact_mobility
+    }
+
     /// Score a leaf for the side on move. Add mobility and
     /// tactical bonuses to the material and square bonuses
     /// already kept up to date by the search.

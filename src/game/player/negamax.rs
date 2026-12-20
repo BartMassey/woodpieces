@@ -162,11 +162,13 @@ impl Killers {
     }
 }
 
-/// Try tactical moves first. A cutoff here saves probing the
+/// Try the previous iteration's best move at the root, then
+/// tactical moves. A cutoff here saves probing the
 /// transposition table for every quiet move. Of the remaining
 /// moves, try those with a table entry in order of promise,
 /// then killers, then the rest in their original order.
 struct MovePicker {
+    first: Option<Move>,
     tactical: Vec<Tactical>,
     guessed: Vec<(PosnValue, Move)>,
     quiet: VecDeque<Move>,
@@ -175,7 +177,20 @@ struct MovePicker {
 }
 
 impl MovePicker {
-    fn new(posn: &Posn, eval: &Eval, mut moves: Vec<Move>, depth: usize) -> Self {
+    fn new(
+        posn: &Posn,
+        eval: &Eval,
+        mut moves: Vec<Move>,
+        depth: usize,
+        previous: Option<&Move>,
+    ) -> Self {
+        // Pull this move out before sorting or partitioning.
+        // Even a quiet best move goes ahead of all captures,
+        // and it must not turn up again in any later stage.
+        let first = previous.and_then(|best| {
+            let i = moves.iter().position(|m| m == best)?;
+            Some(moves.remove(i))
+        });
         // Generation order differs between the boards. For
         // reproducible tests, start with the same order before
         // breaking ties in any of the stages. Otherwise
@@ -188,11 +203,21 @@ impl MovePicker {
             .map(|m| Tactical::new(posn, eval, m))
             .collect();
         Self {
+            first,
             tactical,
             guessed: Vec::new(),
             quiet: moves.into(),
             probe: depth >= 2,
             killer_slot: 0,
+        }
+    }
+
+    /// Only the previous best move can be quiet while
+    /// there are still tactical moves waiting.
+    fn next_is_quiet(&self, board: &Board) -> bool {
+        match &self.first {
+            Some(m) => !board.changes_material(m),
+            None => self.tactical.is_empty(),
         }
     }
 
@@ -205,6 +230,9 @@ impl MovePicker {
         killers: &Killers,
         mut guess: impl FnMut(&Move) -> Option<PosnValue>,
     ) -> Option<Move> {
+        if let Some(m) = self.first.take() {
+            return Some(m);
+        }
         if let Some(t) = take_best(&mut self.tactical, Tactical::priority) {
             return Some(t.m);
         }
@@ -335,22 +363,31 @@ impl NegamaxPlayer {
         depth: usize,
         window: (PosnValue, PosnValue),
     ) -> NegamaxResult {
-        self.iteration(posn, depth, window, &mut Vec::new())
+        self.iteration(posn, depth, window, &mut Vec::new(), None)
     }
 
     /// A fixed-depth search starts fresh. Iterative deepening
     /// keeps the same killers across iterations of one root,
     /// indexed by distance from that root, not remaining depth.
+    /// Only the root gets the previous iteration's best move.
     pub(super) fn iteration(
         &mut self,
         posn: &mut Posn,
         depth: usize,
         window: (PosnValue, PosnValue),
         killers: &mut Vec<Killers>,
+        previous: Option<&Move>,
     ) -> NegamaxResult {
         killers.resize_with(depth.min(2 * GAME_LENGTH), Killers::default);
         let score = self.eval.material(&posn.board, posn.on_move);
-        self.search(posn, depth, window, score, (None, None), killers)
+        self.search(
+            posn,
+            depth,
+            window,
+            score,
+            (None, None),
+            (killers, previous),
+        )
     }
 
     /// The search behind `negamax()`. `score` is the
@@ -367,7 +404,7 @@ impl NegamaxPlayer {
         (alpha, beta): (PosnValue, PosnValue),
         score: i32,
         mobility: (Option<usize>, Option<usize>),
-        killers: &mut [Killers],
+        (killers, previous): (&mut [Killers], Option<&Move>),
     ) -> NegamaxResult {
         if unsafe { CHECK_INCREMENTAL_EVAL } {
             let full = self.eval.material(&posn.board, posn.on_move);
@@ -401,11 +438,21 @@ impl NegamaxPlayer {
         } else if let Some(value) = self.table_value(posn) {
             return NegamaxValue(value);
         }
+        // One ply above a leaf, the parent's move count is
+        // still part of the leaf's estimated mobility. Two
+        // plies up, both counts come from inside the search.
+        // Pass the parent count at depth zero too, since a
+        // leaf can hit a stored one-ply search.
+        let parent_moves = if depth <= 1 && self.eval.estimates_mobility() {
+            mobility.1.map(|n| n as u16)
+        } else {
+            None
+        };
         // TTable prune. Note that a top-level prune is
         // not useful, because there is no move there.
         if !top_level
             && let Some(ref ttable) = self.ttable
-            && let Some(value) = ttable.lookup(posn.hash, (alpha, beta), depth)
+            && let Some(value) = ttable.lookup(posn.hash, (alpha, beta), depth, parent_moves)
         {
             return NegamaxValue(value);
         };
@@ -464,7 +511,7 @@ impl NegamaxPlayer {
         let nmoves = moves.len();
         if nmoves == 0 {
             if let Some(ref mut ttable) = self.ttable {
-                ttable.insert(posn.hash, Loss(0), Exact, depth)
+                ttable.insert(posn.hash, Loss(0), Exact, depth, parent_moves)
             };
             if top_level {
                 return NegamaxMove(None, Loss(0));
@@ -477,7 +524,7 @@ impl NegamaxPlayer {
         if shuffle && !self.eval.deterministic {
             fastrand::shuffle(&mut moves);
         }
-        let mut picker = MovePicker::new(posn, &self.eval, moves, depth);
+        let mut picker = MovePicker::new(posn, &self.eval, moves, depth, previous);
         let (here, below) = killers.split_first_mut().unwrap();
         // Late move pruning: past the limit, non-captures are
         // skipped, except while every move searched loses,
@@ -496,9 +543,7 @@ impl NegamaxPlayer {
         let mut best_value = Loss(0);
         let mut best_move = None;
         loop {
-            // Once the tactical list is empty, all remaining
-            // moves are quiet, including those with guesses.
-            let quiet = picker.tactical.is_empty();
+            let quiet = picker.next_is_quiet(&posn.board);
             if quiet {
                 if let Some(limit) = late_limit
                     && quiet_searched >= limit
@@ -522,8 +567,14 @@ impl NegamaxPlayer {
                     let floor = max(move_alpha, best_value);
                     let window = (move_beta.negate(), floor.negate());
                     let child_mobility = (mobility.1, Some(nmoves));
-                    let v_opp =
-                        self.search(posn, depth - 1, window, child_score, child_mobility, below);
+                    let v_opp = self.search(
+                        posn,
+                        depth - 1,
+                        window,
+                        child_score,
+                        child_mobility,
+                        (below, None),
+                    );
                     match v_opp {
                         NegamaxValue(v) => v.negate(),
                         NegamaxTimeout => {
@@ -563,7 +614,7 @@ impl NegamaxPlayer {
             } else {
                 Exact
             };
-            ttable.insert(posn.hash, best_value, bound, depth)
+            ttable.insert(posn.hash, best_value, bound, depth, parent_moves)
         };
         // Report.
         if top_level {
@@ -610,7 +661,7 @@ mod tests {
             let mut eval = Eval::default();
             eval.deterministic = deterministic;
             let moves = moves.map(|s| posn.parse_move(s).unwrap()).into();
-            let mut picker = MovePicker::new(&posn, &eval, moves, depth);
+            let mut picker = MovePicker::new(&posn, &eval, moves, depth, None);
             // The capturing promotion comes first, followed
             // by the quiet promotion. Neither needs the table.
             for name in ["e5-d6", "e5-e6"] {
@@ -648,13 +699,39 @@ mod tests {
     }
 
     #[test]
+    fn previous_best_precedes_captures_exactly_once() {
+        let posn: Posn = "1 W\nk..n.\n....P\n.....\n.....\nP..PP\n.N..K\n"
+            .parse()
+            .unwrap();
+        for best in ["d2-d3", "e5-e6", "e5-d6"] {
+            let previous = posn.parse_move(best).unwrap();
+            let moves = posn.movegen();
+            let count = moves.len();
+            let mut eval = Eval::default();
+            eval.deterministic = true;
+            let mut picker = MovePicker::new(&posn, &eval, moves, 2, Some(&previous));
+            let killers = Killers::default();
+            assert_eq!(picker.next_is_quiet(&posn.board), best == "d2-d3");
+            let first = picker.next(&posn.board, &killers, |_| panic!("premature probe"));
+            assert_eq!(first, Some(previous));
+            assert!(!picker.next_is_quiet(&posn.board));
+            let mut searched = 1;
+            while let Some(m) = picker.next(&posn.board, &killers, |_| Some(Draw)) {
+                assert_ne!(m.to_string(), best);
+                searched += 1;
+            }
+            assert_eq!(searched, count);
+        }
+    }
+
+    #[test]
     fn killers_follow_table_moves_and_match_the_mover() {
         let posn = Posn::initial();
         let mut killers = Killers::default();
         let order = |posn: &Posn, killers: &Killers, table_move: &str| {
             let moves = ["a2-a3", "b2-b3", "c2-c3", "d2-d3", "e2-e3"]
                 .map(|name| posn.parse_move(name).unwrap());
-            let mut picker = MovePicker::new(posn, &Eval::default(), moves.into(), 2);
+            let mut picker = MovePicker::new(posn, &Eval::default(), moves.into(), 2, None);
             let mut names = Vec::new();
             while let Some(m) = picker.next(&posn.board, killers, |m| {
                 (m.to_string() == table_move).then_some(Draw)
@@ -695,7 +772,7 @@ mod tests {
         let mut posn = Posn::initial();
         let mut killers = Vec::new();
         let cutoff = (Loss(0), Loss(1));
-        player.iteration(&mut posn, 1, cutoff, &mut killers);
+        player.iteration(&mut posn, 1, cutoff, &mut killers, None);
         let first = posn.parse_move("a2-a3").unwrap();
         assert!(
             killers[0].0[0]
@@ -707,7 +784,7 @@ mod tests {
         // The next iteration adds a ply but keeps the root
         // slot. The full window gives no new root cutoff.
         player.search_depth = 2;
-        player.iteration(&mut posn, 2, (Loss(0), Win(0)), &mut killers);
+        player.iteration(&mut posn, 2, (Loss(0), Win(0)), &mut killers, None);
         assert_eq!(killers.len(), 2);
         assert!(
             killers[0].0[0]
@@ -722,7 +799,7 @@ mod tests {
             .unwrap();
         player.search_depth = 1;
         let mut fresh = Vec::new();
-        player.iteration(&mut promotion, 1, cutoff, &mut fresh);
+        player.iteration(&mut promotion, 1, cutoff, &mut fresh, None);
         assert!(fresh[0].0[0].is_none());
     }
 
@@ -736,7 +813,7 @@ mod tests {
             .into_iter()
             .map(|s| posn.parse_move(s).unwrap())
             .collect();
-        let mut picker = MovePicker::new(&posn, &Eval::default(), moves, 1);
+        let mut picker = MovePicker::new(&posn, &Eval::default(), moves, 1, None);
         let mut names = Vec::new();
         while let Some(m) = picker.next(&posn.board, &Killers::default(), |_| None) {
             names.push(m.to_string());
