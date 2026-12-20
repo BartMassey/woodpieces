@@ -50,6 +50,13 @@ impl Board {
     pub fn piece_count(&self) -> usize {
         self.pieces().count()
     }
+
+    /// Pawns belonging to one side, for the opening taper.
+    pub(super) fn pawn_count(&self, side: Color) -> i32 {
+        self.pieces()
+            .filter(|(_, p)| p.rank == Pawn && p.color == side)
+            .count() as i32
+    }
 }
 
 /// A move between two squares.

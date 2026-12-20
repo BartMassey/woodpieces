@@ -192,6 +192,10 @@ impl Weight {
 /// count the legal moves at each leaf of the search rather
 /// than estimate them: see `evaluate()`.
 ///
+/// Optional `[opening]` weights `pawn` and `moves` apply with
+/// 20 pieces. Both taper linearly to their ordinary values
+/// at 12 pieces, counting kings.
+///
 /// Under `[position]`, `center` gives the bonus for a non-king
 /// piece on b3, c3, d3, b4, c4 or d4 (default 0).
 /// `see` weights the best static exchange gain available
@@ -230,6 +234,8 @@ pub struct Eval {
     /// Value of each legal move of the side on move beyond
     /// its opponent's.
     mobility: Centipawns,
+    /// Pawn and mobility weights on a full board.
+    opening: Option<Opening<Centipawns>>,
     /// Count legal moves at search leaves rather than
     /// estimate them.
     exact_mobility: bool,
@@ -252,6 +258,7 @@ pub struct Eval {
 #[serde(deny_unknown_fields)]
 struct EvalFile {
     pieces: PieceValues,
+    opening: Option<Opening<f64>>,
     #[serde(default)]
     pawns: PawnValues,
     #[serde(default)]
@@ -260,6 +267,30 @@ struct EvalFile {
     position: PositionValues,
     #[serde(default)]
     search: SearchSettings,
+}
+
+/// Opening endpoints in file units or in centipawns.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Opening<T> {
+    pawn: T,
+    moves: T,
+}
+
+impl Opening<Centipawns> {
+    /// Interpolate in eighths, rounding to the nearest
+    /// centipawn and away from zero at a tie.
+    fn blend(self, pieces: usize, pawn: Centipawns, moves: Centipawns) -> Self {
+        let n = pieces.clamp(12, 20) as i32 - 12;
+        let mix = |early: Centipawns, late: Centipawns| {
+            let sum = n * i32::from(early) + (8 - n) * i32::from(late);
+            ((sum + 4 * sum.signum()) / 8) as Centipawns
+        };
+        Self {
+            pawn: mix(self.pawn, pawn),
+            moves: mix(self.moves, moves),
+        }
+    }
 }
 
 /// Optional positional bonuses.
@@ -358,6 +389,7 @@ impl FromStr for Eval {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let EvalFile {
             pieces: p,
+            opening,
             pawns,
             mobility,
             position,
@@ -376,6 +408,13 @@ impl FromStr for Eval {
             hanging: Weight::new(position.hanging)?,
             see: Weight::new(position.see)?,
             mobility: centipawns(mobility.moves)?,
+            opening: match opening {
+                Some(weights) => Some(Opening {
+                    pawn: centipawns(weights.pawn)?,
+                    moves: centipawns(weights.moves)?,
+                }),
+                None => None,
+            },
             exact_mobility: mobility.exact,
             deterministic: search.deterministic,
             mtdf_two_plies: search.mtdf_two_plies,
@@ -395,6 +434,7 @@ impl Eval {
         hanging: Weight(0),
         see: Weight(0),
         mobility: 0,
+        opening: None,
         exact_mobility: false,
         deterministic: false,
         mtdf_two_plies: false,
@@ -553,7 +593,7 @@ impl Eval {
     /// Whether a leaf score can depend on move counts
     /// inherited from earlier positions.
     pub fn estimates_mobility(&self) -> bool {
-        self.mobility != 0 && !self.exact_mobility
+        !self.exact_mobility && (self.mobility != 0 || self.opening.is_some_and(|w| w.moves != 0))
     }
 
     /// Score a leaf for the side on move. Add mobility and
@@ -567,6 +607,33 @@ impl Eval {
     /// the counts in this position, which are generated only
     /// when not known: each costs a move generation.
     pub fn evaluate(
+        &self,
+        posn: &Posn,
+        material: i32,
+        estimates: (Option<usize>, Option<usize>),
+    ) -> PosnValue {
+        // Search keeps the ordinary material sum incrementally.
+        // A capture can change the value of *every* remaining
+        // pawn. Correct the pawn balance once at the leaf and
+        // use that same price throughout its static exchanges.
+        if let Some(opening) = self.opening
+            && posn.npieces > 12
+        {
+            let pawn = self.piece_values[Pawn as usize];
+            let weights = opening.blend(posn.npieces, pawn, self.mobility);
+            let balance = posn.board.pawn_count(posn.on_move)
+                - posn.board.pawn_count(posn.on_move.opponent());
+            let correction = balance * (i32::from(weights.pawn) - i32::from(pawn));
+            let mut leaf = *self;
+            leaf.piece_values[Pawn as usize] = weights.pawn;
+            leaf.mobility = weights.moves;
+            return leaf.score_leaf(posn, material + correction, estimates);
+        }
+        self.score_leaf(posn, material, estimates)
+    }
+
+    /// Evaluate with the phase and material already resolved.
+    fn score_leaf(
         &self,
         posn: &Posn,
         material: i32,
@@ -785,6 +852,55 @@ fn weights_file_errors() {
         .collect::<Vec<_>>()
         .join("\n");
     assert_eq!(pieces.parse::<Eval>().unwrap(), Eval::DEFAULT);
+}
+
+#[test]
+fn opening_taper() {
+    let eval: Eval = include_str!("../../evals/taper.toml").parse().unwrap();
+    let base: Eval = include_str!("../../evals/see.toml").parse().unwrap();
+    assert_eq!(
+        Eval {
+            opening: None,
+            ..eval
+        },
+        base
+    );
+    let opening = eval.opening.unwrap();
+    for (pieces, pawn, moves) in [
+        (20, 85, 5),
+        (19, 87, 6),
+        (16, 93, 8),
+        (12, 100, 10),
+        (6, 100, 10),
+    ] {
+        assert_eq!(opening.blend(pieces, 100, 10), Opening { pawn, moves });
+    }
+    // Compare the incremental score to a full evaluation
+    // with the leaf's weights, including an exposed pawn.
+    let board: Board = "kqbnr\np..pp\n.....\n..p..\nPP.PP\nRNBQK\n"
+        .parse()
+        .unwrap();
+    assert_eq!(board.piece_count(), 18);
+    let mut reference = base;
+    reference.piece_values[Pawn as usize] = 89;
+    reference.mobility = 6;
+    assert_eq!(reference.best_exchange(&board, White), Some(89));
+    let mut posn = Posn::new(White, 1, &board);
+    let mut material = eval.material(&posn.board, White);
+    let estimates = (Some(11), Some(9));
+    assert_eq!(
+        eval.evaluate(&posn, material, estimates),
+        reference.evaluate(&posn, reference.material(&posn.board, White), estimates)
+    );
+    let m = posn.parse_move("b2-c3").unwrap();
+    let (_, undo) = posn.make_move(&m);
+    material = -(material + eval.move_delta(&posn, &m, &undo));
+    reference.piece_values[Pawn as usize] = 91;
+    reference.mobility = 7;
+    assert_eq!(
+        eval.evaluate(&posn, material, estimates),
+        reference.evaluate(&posn, reference.material(&posn.board, Black), estimates)
+    );
 }
 
 #[test]

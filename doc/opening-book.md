@@ -1,6 +1,11 @@
 # Opening Book Plan
 Bart Massey and Claude, 2026-12-06
 
+For the threaded builder, checkpoints and first opening
+lines, see [Opening experiments](opening-search.md). The
+original plan below predates the builder. The playing engine
+does not use a book yet.
+
 Wood Pieces has no opening book yet. This is the plan for
 building one. It is separate from the endgame tablebase
 (see `endgame/plan.md`): retrograde analysis cannot reach
@@ -30,12 +35,9 @@ them yet.
      searches and a large transposition table, then back
      the values up the tree by negamax.
 
-3. **Parallelism.** Leaf searches are independent, so the
-   build parallelizes well. The Zobrist table and the
-   option flags are `static mut` globals used through
-   `unsafe`. Separate worker processes avoid the problem
-   with no engine changes. Threads would first need those
-   globals moved to safe `OnceLock` or atomic storage.
+3. **Parallelism.** The standalone builder now uses worker
+   threads. Each owns its search state and table. The
+   builder leaves engine flags unchanged during search.
 
 4. **Player integration.** A book player wraps any other
    player. When the position is in the book it plays a

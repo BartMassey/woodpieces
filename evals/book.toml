@@ -1,0 +1,20 @@
+# Rounded piece values with the opening taper and SEE.
+[pieces]
+pawn = 1.0
+knight = 2.50
+bishop = 3.00
+rook = 3.25
+queen = 6.50
+
+[pawns]
+advanced = 1.0
+
+[mobility]
+moves = 0.1
+
+[opening]
+pawn = 0.85
+moves = 0.05
+
+[position]
+see = 1.0

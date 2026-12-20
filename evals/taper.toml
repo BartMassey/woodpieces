@@ -1,0 +1,20 @@
+# As in see.toml, with an opening discount on pawns and moves.
+[pieces]
+pawn = 1.0
+knight = 2.41
+bishop = 2.75
+rook = 2.78
+queen = 6.26
+
+[pawns]
+advanced = 1.0
+
+[mobility]
+moves = 0.1
+
+[opening]
+pawn = 0.85
+moves = 0.05
+
+[position]
+see = 1.0

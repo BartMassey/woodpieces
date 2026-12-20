@@ -38,5 +38,9 @@ path = "src/selfplay.rs"
 name = "tune"
 path = "src/tune.rs"
 
+[[bin]]
+name = "build-book"
+path = "src/build_book.rs"
+
 [profile.release]
 debug = true

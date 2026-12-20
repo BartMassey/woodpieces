@@ -277,6 +277,12 @@ position with White on move, in at most 11, 21 and 27
 plies respectively. A lone knight wins nearly all of them,
 taking up to 53 plies.
 
+## Follow-up after the opening book
+
+* Discuss tablebase compression and lookup time in search.
+* Check how much parallelism tablebase construction uses
+  and where it could benefit from more cores.
+
 ## Known Related Issue
 
 The Zobrist hash, and so the transposition table, ignores

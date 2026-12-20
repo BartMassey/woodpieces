@@ -209,3 +209,40 @@ both the windowing and the iterative search.
 All scores agreed across drivers and table sizes at each
 depth. When moves differed, searching both continuations
 separately confirmed that they tied.
+
+### Bloom filter experiment
+
+We tried a 256 KiB Bloom filter per table and dropped it.
+The low 15 bits of the key selected a 64-bit word. Three
+groups of six high bits selected bits within the word.
+Replacement left the bits set. A positive still required
+a full key comparison.
+
+On the Ryzen 9 3900X, each core has a unified 512 KiB L2.
+Three cores share each 16 MiB L3. We pinned four workers
+to CPUs 0, 3, 6 and 9, one per L3. Each worker compared
+both builds in shuffled order, excluding allocation.
+The table size experiment above supplied the positions
+and search settings. The games used three consecutive
+turns per player and the book used one fresh table per
+position.
+
+| Search | Positions | Table | Time change | Skipped | FP |
+|---|---:|---:|---:|---:|---:|
+| Game 11 | 36 | 96 MiB | −0.93% | 23.8% | 60.9% |
+| Game 12 | 24 | 96 MiB | +0.05% | 9.8% | 84.3% |
+| Book 13 | 12 | 1.5 GiB | −0.62% | 11.2% | 83.3% |
+
+Time change compares total search times. All moves, scores
+and node counts matched. A separate instrumented run
+checked each probe, including move ordering. Skipped is
+the share of all probes that avoided a table read. FP is
+the share of absent keys that passed the filter.
+
+At depth 12 the share skipped fell from 23.8% to 2.7%
+to 0.3% over three turns. Only 8.3% of absent probes were
+for previously evicted keys. Most false positives came
+from other keys setting the same bits. Even with one
+worker per L3, the changes in search time were under 1%.
+The filter saturated too quickly to justify the extra
+code. We kept the direct lookup and full key check.

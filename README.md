@@ -17,14 +17,16 @@ This is a work in progress.
 * Chooses shortest-win longest-loss moves.
 * Uses endgame tables covering every position with up to
   five pieces (`--tablebase DIR`).
+* Builds [opening books](doc/opening-search.md) offline
+  with the threaded `build-book` program.
 
 Still to do:
 
-* Opening Book
+* Use an opening book during play.
 
 ## Board Representations
 
-All four programs use bitboards by default. Eight 32-bit
+All programs use bitboards by default. Eight 32-bit
 words describe the board, one per piece type and one per
 side. The optional `pieceboard` feature uses an array that
 stores a piece or an empty square at each location.
@@ -156,6 +158,12 @@ because SEE already counts undefended captures.
     cargo run --release --bin woodpieces -- \
         --analyze 6 --eval evals/see.toml
 
+`evals/taper.toml` adds optional `[opening]` weights to
+`see.toml`. With 20 pieces, a pawn is worth 0.85 and a
+move of mobility 0.05. These weights change linearly to
+the usual 1.0 and 0.1 at 12 pieces, counting kings, and
+stay there. SEE uses the pawn price at the search leaf.
+
 ## Endgame Tables
 
 The `endgame` program builds endgame tables by retrograde
@@ -184,7 +192,8 @@ four pieces take seconds and 29 MB.
 Will possibly be done:
 
 * Improved heuristic
-* Think on opponent's time
+* Check whether the engine searches during the opponent's
+  turn (pondering) after the opening book experiment.
 * Search Extensions
 
 ---

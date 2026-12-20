@@ -300,6 +300,11 @@ impl Board {
         self.occupied().count_ones() as usize
     }
 
+    /// Pawns belonging to one side, for the opening taper.
+    pub(super) fn pawn_count(&self, side: Color) -> i32 {
+        (self.ranks[Pawn as usize] & self.colors[side as usize]).count_ones() as i32
+    }
+
     /// Visit each moving piece with its set of destinations.
     /// Keep the sets separate: two pieces reaching the same
     /// square count as two moves, including for mobility.
