@@ -327,3 +327,18 @@ Match 5 gave exact mobility a 27 Elo advantage at depth 6.
 To see whether it pays for its cost with bitboards, run a
 timed match from the same suite with colors swapped. Give
 one player `exact = true` and the other `exact = false`.
+
+2026-12-19. Use `evals/see.toml` to add static exchange
+evaluation to `mob-1`. Credit the side to move with the
+full gain of its best exchange. The opponent may have a
+threat, but the mover can often save the threatened piece.
+Fitting the two gains separately on matches 1 through 4
+gave weights of +0.81 and −0.06. Dropping the opponent's
+term also saves a second scan of the board at every leaf.
+
+At 100 ms per move with the five-piece tables, one-sided
+SEE at weight 0.8 scored 66% against `mob-1` and 50.875%
+against weight 1.0. Each match used the same 200 starts
+with colors swapped. The latter difference was +6 Elo
+with a paired 95% interval of −13 to +25. We chose 1.0
+for simplicity. These matches used no search extensions.

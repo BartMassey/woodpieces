@@ -185,6 +185,8 @@ impl Eq for PosnValue {}
 ///
 /// Under `[position]`, `center` gives the bonus for a non-king
 /// piece on b3, c3, d3, b4, c4 or d4 (default 0).
+/// `see` weights the best static exchange gain available
+/// to the side on move (default 0).
 /// `hanging` gives the fraction of the most valuable attacked,
 /// undefended enemy piece to credit at a leaf (default 0).
 ///
@@ -213,6 +215,8 @@ pub struct Eval {
     center: f32,
     /// Fraction of the best hanging capture's material value.
     hanging: f32,
+    /// Fraction of the best exchange gain for the mover.
+    see: f32,
     /// Value of each legal move of the side on move beyond
     /// its opponent's.
     mobility: f32,
@@ -251,6 +255,7 @@ struct EvalFile {
 struct PositionValues {
     center: f32,
     hanging: f32,
+    see: f32,
 }
 
 /// The search settings in an evaluation weights file.
@@ -348,6 +353,7 @@ impl FromStr for Eval {
             advanced_pawn: pawns.advanced,
             center: position.center,
             hanging: position.hanging,
+            see: position.see,
             mobility: mobility.moves,
             exact_mobility: mobility.exact,
             deterministic: search.deterministic,
@@ -365,6 +371,7 @@ impl Eval {
         advanced_pawn: 0.0,
         center: 0.0,
         hanging: 0.0,
+        see: 0.0,
         mobility: 0.0,
         exact_mobility: false,
         deterministic: false,
@@ -457,8 +464,67 @@ impl Eval {
         value
     }
 
+    /// Material gain on the destination square, or `floor`
+    /// if that is better. At each step try the least valuable
+    /// recapturer, and let that side decline a losing trade.
+    /// Each recapture removes a piece, so the line is finite.
+    /// Infinity means a king capture, never a material score.
+    fn exchange_gain(&self, board: &Board, side: Color, m: &Move, floor: f32) -> f32 {
+        let (source, dest) = board.move_squares(m, side);
+        let mut gain = match dest {
+            Empty => 0.0,
+            Full(p) if p.rank == King => return f32::INFINITY,
+            Full(p) => self.piece_value(p),
+        };
+        let landed = m.destination(source);
+        if landed != source {
+            gain += self.piece_values[Queen as usize] - self.piece_values[Pawn as usize];
+        }
+
+        // A reply can only reduce the gain. Skip the rest
+        // of this exchange if even a free capture cannot
+        // improve on the best alternative.
+        if gain <= floor {
+            return floor;
+        }
+
+        // Only the new board matters here. The exchange has
+        // no game clock or position hash to maintain.
+        let mut next = board.clone();
+        next.make_move(side, 1, m, 0);
+        let other = side.opponent();
+        let cost = |reply: &Move| {
+            let Full(p) = next.move_squares(reply, other).0 else {
+                unreachable!()
+            };
+            if p.rank == King {
+                f32::INFINITY
+            } else {
+                self.piece_value(p)
+            }
+        };
+        let reply = next
+            .recaptures(other, m.end())
+            .min_by(|a, b| cost(a).total_cmp(&cost(b)));
+        if let Some(reply) = reply {
+            gain -= self.exchange_gain(&next, other, &reply, 0.0);
+        }
+        gain.max(floor)
+    }
+
+    /// Try each initial capture or promotion. Only the
+    /// subsequent exchanges are restricted to one square.
+    /// None means no legal move, zero means no gain.
+    fn best_exchange(&self, board: &Board, side: Color) -> Option<f32> {
+        let mut best = 0.0_f32;
+        let any = board.visit_tactical(side, |m| {
+            best = self.exchange_gain(board, side, &m, best);
+        });
+        any.then_some(best)
+    }
+
     /// Score a leaf for the side on move. Add mobility and
-    /// hanging captures to the material and square bonuses
+    /// tactical bonuses to the material and square bonuses
     /// already kept up to date by the search.
     ///
     /// `estimates` are the numbers of legal moves of the side
@@ -469,11 +535,12 @@ impl Eval {
     /// when not known: each costs a move generation.
     pub fn evaluate(
         &self,
-        board: &Board,
-        on_move: Color,
+        posn: &Posn,
         material: f32,
         estimates: (Option<usize>, Option<usize>),
-    ) -> f32 {
+    ) -> PosnValue {
+        let board = &posn.board;
+        let on_move = posn.on_move;
         let mut value = material;
         if self.mobility != 0.0 {
             let count = |estimate: Option<usize>, color: Color| match estimate {
@@ -493,7 +560,22 @@ impl Eval {
                 .fold(0.0, f32::max);
             value += self.hanging * best;
         }
-        value
+        if self.see != 0.0 {
+            // Only the mover can start an exchange now.
+            // We may save a threatened piece before the
+            // opponent has a chance to take it.
+            let Some(gain) = self.best_exchange(board, on_move) else {
+                return Loss(0);
+            };
+            if gain.is_infinite() {
+                return Win(1);
+            }
+            if on_move == Black && posn.move_num >= GAME_LENGTH {
+                return Draw;
+            }
+            value += self.see * gain;
+        }
+        Playing(value)
     }
 
     /// Change in material and square bonuses for the mover.
@@ -598,13 +680,15 @@ fn best_hanging_capture() {
         .parse()
         .unwrap();
     assert_eq!(board.hanging(White).count(), 2);
-    let bonus = |eval: &Eval, board: &Board, side| eval.evaluate(board, side, 0.0, (None, None));
-    assert_eq!(bonus(&eval, &board, White), 0.625 * 2.41);
-    assert_eq!(bonus(&eval, &board.flip(), Black), 0.625 * 2.41);
+    let bonus = |eval: &Eval, board: &Board, side| {
+        eval.evaluate(&Posn::new(side, 1, board), 0.0, (None, None))
+    };
+    assert_eq!(bonus(&eval, &board, White), Playing(0.625 * 2.41));
+    assert_eq!(bonus(&eval, &board.flip(), Black), Playing(0.625 * 2.41));
     // The choice follows the configured values, even when
     // the pawn is worth more than the knight.
     eval.piece_values[Pawn as usize] = 3.0;
-    assert_eq!(bonus(&eval, &board, White), 0.625 * 3.0);
+    assert_eq!(bonus(&eval, &board, White), Playing(0.625 * 3.0));
 }
 
 #[test]
@@ -614,23 +698,135 @@ fn hanging_requires_attack_and_no_defense() {
         .unwrap();
     let bonus = |rows: &str| {
         let board: Board = rows.parse().unwrap();
-        eval.evaluate(&board, White, 0.0, (Some(0), Some(0)))
+        eval.evaluate(&Posn::new(White, 1, &board), 0.0, (Some(0), Some(0)))
     };
     // A loose queen. Neither a pawn push nor the extra
     // orthogonal bishop step is an attack.
-    assert_eq!(bonus("....k\n.....\n.Bq..\n..P..\n.....\nK....\n"), 0.0);
+    assert_eq!(
+        bonus("....k\n.....\n.Bq..\n..P..\n.....\nK....\n"),
+        Playing(0.0)
+    );
     // The same two moves cannot defend a queen either.
     // Only its material value enters the bonus.
     assert_eq!(
         bonus("....k\n..p..\n.bq..\n.....\n..R..\nK....\n"),
-        0.625 * 6.26
+        Playing(0.625 * 6.26)
     );
     // Defenses by a pawn, a sliding piece and a king.
-    assert_eq!(bonus("....k\n.p...\n..q..\n.....\n..R..\nK....\n"), 0.0);
-    assert_eq!(bonus("..r.k\n.....\n..q..\n.....\n..R..\nK....\n"), 0.0);
-    assert_eq!(bonus(".....\n...k.\n..q..\n.....\n..R..\nK....\n"), 0.0);
+    assert_eq!(
+        bonus("....k\n.p...\n..q..\n.....\n..R..\nK....\n"),
+        Playing(0.0)
+    );
+    assert_eq!(
+        bonus("..r.k\n.....\n..q..\n.....\n..R..\nK....\n"),
+        Playing(0.0)
+    );
+    assert_eq!(
+        bonus(".....\n...k.\n..q..\n.....\n..R..\nK....\n"),
+        Playing(0.0)
+    );
     // An attack on the king is for search to resolve.
-    assert_eq!(bonus("..k..\n.....\n.....\n.....\n..R..\nK....\n"), 0.0);
+    assert_eq!(
+        bonus("..k..\n.....\n.....\n.....\n..R..\nK....\n"),
+        Playing(0.0)
+    );
+}
+
+#[test]
+fn only_the_mover_gets_the_best_exchange() {
+    let eval: Eval = include_str!("../../evals/see.toml").parse().unwrap();
+    let mut baseline: Eval = include_str!("../../evals/mob-1.toml").parse().unwrap();
+    assert_eq!(baseline.see, 0.0);
+    baseline.see = 1.0;
+    assert_eq!(eval, baseline);
+
+    // White can take either a pawn or a knight. Black can
+    // take the white pawn. Only count the mover's best gain.
+    let board: Board = "....k\n.....\n.p.n.\n..P..\n...R.\nK....\n"
+        .parse()
+        .unwrap();
+    let bonus =
+        |side, board: &Board| eval.evaluate(&Posn::new(side, 1, board), 0.0, (Some(0), Some(0)));
+    assert_eq!(bonus(White, &board), Playing(2.41));
+    assert_eq!(bonus(Black, &board), Playing(1.0));
+    assert_eq!(bonus(Black, &board.flip()), Playing(2.41));
+
+    // The pawn can take this rook only if Black is on move.
+    let threatened: Board = "...k.\n.....\n.p...\n..R..\n.....\nK....\n"
+        .parse()
+        .unwrap();
+    assert_eq!(bonus(White, &threatened), Playing(0.0));
+    assert_eq!(bonus(Black, &threatened), Playing(2.78));
+}
+
+#[test]
+fn exchange_leaf_results() {
+    let mut eval = Eval::ORIGINAL;
+    eval.see = 1.0;
+    let score = |text: &str| eval.evaluate(&text.parse().unwrap(), 0.0, (None, None));
+    // A quiet promotion gains the difference in piece values.
+    assert_eq!(
+        score("1 W\nk....\n....P\n.....\n.....\n.....\nK....\n"),
+        Playing(5.0)
+    );
+    // No legal move, as distinct from no profitable capture.
+    assert_eq!(
+        score("1 W\n.....\n.....\n.p...\npPp..\nPRP..\nKBk..\n"),
+        Loss(0)
+    );
+    // Only a king capture wins on Black's last turn.
+    assert_eq!(
+        score("40 B\n...k.\n.....\n.p...\n..R..\n.....\nK....\n"),
+        Draw
+    );
+    assert_eq!(
+        score("40 B\n.....\n.....\n.....\n.....\n.k...\nK....\n"),
+        Win(1)
+    );
+}
+
+#[test]
+fn static_exchanges() {
+    let eval = Eval::ORIGINAL;
+    let gain = |rows: &str, name: &str| {
+        let posn: Posn = format!("1 W\n{rows}").parse().unwrap();
+        let m = posn.parse_move(name).unwrap();
+        eval.exchange_gain(&posn.board, White, &m, f32::NEG_INFINITY)
+    };
+    // Rook takes pawn, pawn takes rook. With another rook
+    // behind the first, the newly opened file wins a pawn back.
+    assert_eq!(
+        gain("....k\n...p.\n..p..\n..R..\n.....\nK....\n", "c3-c4"),
+        -3.0
+    );
+    assert_eq!(
+        gain("....k\n...p.\n..p..\n..R..\n.....\nK.R..\n", "c3-c4"),
+        -2.0
+    );
+    // Black recaptures with the pawn before the queen.
+    assert_eq!(
+        gain("....k\n.q.p.\n..p..\n.PR..\n.....\nK....\n", "c3-c4"),
+        -3.0
+    );
+    // A bishop's orthogonal step cannot recapture.
+    assert_eq!(
+        gain("....k\n..b..\n..p..\n..R..\n.....\nK....\n", "c3-c4"),
+        1.0
+    );
+    // Quiet and capturing promotions, including a newly
+    // promoted queen lost immediately to a rook.
+    assert_eq!(
+        gain("k..n.\n....P\n.....\n.....\n.....\nK....\n", "e5-e6"),
+        5.0
+    );
+    assert_eq!(
+        gain("k..n.\n....P\n.....\n.....\n.....\nK....\n", "e5-d6"),
+        6.5
+    );
+    assert_eq!(
+        gain("k.r..\n....P\n.....\n.....\n.....\nK....\n", "e5-e6"),
+        -1.0
+    );
 }
 
 #[test]

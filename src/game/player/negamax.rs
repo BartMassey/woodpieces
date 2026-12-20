@@ -412,12 +412,7 @@ impl NegamaxPlayer {
         // Depth prune.
         if depth == 0 {
             assert!(!top_level);
-            return NegamaxValue(Playing(self.eval.evaluate(
-                &posn.board,
-                posn.on_move,
-                score,
-                mobility,
-            )));
+            return NegamaxValue(self.eval.evaluate(posn, score, mobility));
         };
         // Check ab if required.
         if self.ab && self.check_ab {

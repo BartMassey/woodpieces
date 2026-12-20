@@ -374,6 +374,23 @@ impl Board {
         self.movegen(on_move).len()
     }
 
+    /// Visit captures and promotions, returning whether
+    /// there are any legal moves, quiet or otherwise.
+    pub(super) fn visit_tactical(&self, side: Color, visit: impl FnMut(Move)) -> bool {
+        let moves = self.movegen(side);
+        let any = !moves.is_empty();
+        moves
+            .into_iter()
+            .filter(|m| self.changes_material(m))
+            .for_each(visit);
+        any
+    }
+
+    /// Recaptures on an occupied enemy square.
+    pub(super) fn recaptures(&self, side: Color, at: Loc) -> impl Iterator<Item = Move> {
+        self.movegen(side).into_iter().filter(move |m| m.end == at)
+    }
+
     /// Opposing non-kings we can capture that have no defender.
     pub(super) fn hanging(&self, side: Color) -> impl Iterator<Item = Piece> + '_ {
         let mut reached = [[false; NCOLS]; NROWS];
