@@ -30,14 +30,14 @@ pub type Centipawns = i16;
 /// Value of current position.
 #[derive(Clone, Copy, Debug)]
 pub enum PosnValue {
-    /// Given side can win in n moves.
-    Win(usize),
-    /// Given side will lose in n moves.
-    Loss(usize),
+    /// Given side can win in n plies.
+    Win(u8),
+    /// Given side will lose in n plies.
+    Loss(u8),
     /// Game is a definite draw.
     Draw,
-    /// Game is still in progress, with given estimated
-    /// value.
+    /// Estimated value in centipawns. Exclude i16::MIN
+    /// so every score has an exact negation.
     Playing(Centipawns),
 }
 pub use self::PosnValue::*;
@@ -618,6 +618,51 @@ impl Eval {
 }
 
 impl PosnValue {
+    /// The next higher search score, or None above Win(0).
+    /// A window from a score to its successor asks a single
+    /// yes/no question: can we improve on this score?
+    ///
+    /// A longer loss is better and a shorter win is better.
+    /// Even the longest win beats every heuristic score.
+    /// Draw shares a step with Playing(0), so moving through
+    /// zero never manufactures a terminal result.
+    pub fn successor(self) -> Option<Self> {
+        match self {
+            Loss(MAX_PLIES) => Some(Playing(-Centipawns::MAX)),
+            Loss(n) => Some(Loss(n + 1)),
+            Playing(Centipawns::MAX) => Some(Win(MAX_PLIES)),
+            Playing(n) => Some(Playing(n + 1)),
+            Draw => Some(Playing(1)),
+            Win(0) => None,
+            Win(n) => Some(Win(n - 1)),
+        }
+    }
+
+    /// The next lower search score, or None below Loss(0).
+    pub fn predecessor(self) -> Option<Self> {
+        self.negate().successor().map(Self::negate)
+    }
+
+    /// Center an aspiration window on a previous estimate.
+    /// A centipawn margin has no meaning for terminal scores.
+    /// Open either end that would leave the heuristic range
+    /// so a wider retry can always reach a full search.
+    pub fn aspiration_window(self, margin: u16) -> (Self, Self) {
+        assert!(margin > 0);
+        let Playing(score) = self else {
+            return (Loss(0), Win(0));
+        };
+        let score = i32::from(score);
+        let margin = i32::from(margin);
+        let limit = i32::from(Centipawns::MAX);
+        let bound = |v| match v {
+            v if v < -limit => Loss(0),
+            v if v > limit => Win(0),
+            v => Playing(v as Centipawns),
+        };
+        (bound(score - margin), bound(score + margin))
+    }
+
     /// This routine negates a position value in all the cases.
     pub fn negate(self) -> Self {
         match self {
@@ -632,6 +677,51 @@ impl PosnValue {
     /// still playing.
     pub fn terminal(self) -> bool {
         !matches!(self, Playing(_))
+    }
+}
+
+#[test]
+fn adjacent_search_scores() {
+    // Walk the entire search range, including the two
+    // transitions between material and terminal scores.
+    let losses = (0..=MAX_PLIES).map(Loss);
+    let estimates = (-Centipawns::MAX..=Centipawns::MAX).map(Playing);
+    let wins = (0..=MAX_PLIES).rev().map(Win);
+    let mut scores = losses.chain(estimates).chain(wins);
+    let mut prev = scores.next().unwrap();
+    assert_eq!(prev.predecessor(), None);
+    for score in scores {
+        assert!(prev < score);
+        assert_eq!(prev.successor(), Some(score));
+        assert_eq!(score.predecessor(), Some(prev));
+        prev = score;
+    }
+    assert_eq!(prev.successor(), None);
+    assert_eq!(Draw.predecessor(), Some(Playing(-1)));
+    assert_eq!(Draw.successor(), Some(Playing(1)));
+    assert!(matches!(Playing(-1).successor(), Some(Playing(0))));
+    assert!(matches!(Playing(1).predecessor(), Some(Playing(0))));
+}
+
+#[test]
+fn aspiration_window_limits() {
+    let limit = Centipawns::MAX;
+    let open = (Loss(0), Win(0));
+    assert_eq!(
+        Playing(-20).aspiration_window(50),
+        (Playing(-70), Playing(30))
+    );
+    assert_eq!(
+        Playing(limit).aspiration_window(1),
+        (Playing(limit - 1), Win(0))
+    );
+    assert_eq!(
+        Playing(-limit).aspiration_window(1),
+        (Loss(0), Playing(1 - limit))
+    );
+    assert_eq!(Playing(limit).aspiration_window(u16::MAX), open);
+    for terminal in [Draw, Win(1), Loss(2)] {
+        assert_eq!(terminal.aspiration_window(25), open);
     }
 }
 

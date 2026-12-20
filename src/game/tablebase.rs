@@ -337,7 +337,7 @@ const TABLE_FILE_VERSION: u32 = 6;
 /// The longest result, in plies, that tables record: a
 /// whole game of 40 moves. Any longer result is a draw by
 /// the move-40 rule.
-pub const MAX_PLIES: usize = 2 * GAME_LENGTH;
+pub use crate::posn::MAX_PLIES;
 
 /// The value of a position for the side on move, given
 /// the value `child` of the position after its move, for
@@ -394,13 +394,14 @@ fn table_file_name(material: Material) -> String {
 }
 
 /// The bit of a value byte that marks a loss.
-const LOSS_BIT: usize = 0x80;
+const LOSS_BIT: u8 = 0x80;
+const _: () = assert!(MAX_PLIES < LOSS_BIT);
 
 /// Encode a stored value as one byte: 0 for a draw, `n` for
 /// `Win(n)` and `LOSS_BIT + n` for `Loss(n)`. Lengths must
 /// be no more than `MAX_PLIES`.
 fn encode_value(value: Option<PosnValue>) -> u8 {
-    let code = match value {
+    match value {
         None => 0,
         Some(Win(n)) => {
             assert!((1..=MAX_PLIES).contains(&n), "bad win length {}", n);
@@ -411,14 +412,13 @@ fn encode_value(value: Option<PosnValue>) -> u8 {
             LOSS_BIT + n
         }
         Some(v) => panic!("table holds non-result {}", v),
-    };
-    code as u8
+    }
 }
 
 /// Decode a value byte. See `encode_value()`.
 fn decode_value(code: u8) -> Result<Option<PosnValue>, TableFileError> {
-    let n = code as usize & !LOSS_BIT;
-    let is_loss = code as usize & LOSS_BIT != 0;
+    let n = code & !LOSS_BIT;
+    let is_loss = code & LOSS_BIT != 0;
     match (is_loss, n) {
         (false, 0) => Ok(None),
         (false, 1..=MAX_PLIES) => Ok(Some(Win(n))),
@@ -578,18 +578,10 @@ struct Node {
     can_draw: bool,
 }
 
-/// Convert a distance in plies, at most `MAX_PLIES`, to a
-/// byte for a `Node`.
-fn distance(n: usize) -> u8 {
-    assert!(n <= MAX_PLIES, "distance too long for solver");
-    n as u8
-}
-
 impl Node {
     /// Note a win in `n` plies, returning true if it is the
     /// shortest yet.
-    fn note_win(&mut self, n: usize) -> bool {
-        let n = distance(n);
+    fn note_win(&mut self, n: u8) -> bool {
         let shorter = self.best_win == 0 || n < self.best_win;
         if shorter {
             self.best_win = n;
@@ -599,8 +591,8 @@ impl Node {
 
     /// Note a child that is a win for the opponent, so that
     /// moving there loses in `n` plies.
-    fn note_loss(&mut self, n: usize) {
-        self.longest_loss = self.longest_loss.max(distance(n));
+    fn note_loss(&mut self, n: u8) {
+        self.longest_loss = self.longest_loss.max(n);
     }
 
     /// Record a child whose value (for the opponent) is
@@ -617,15 +609,15 @@ impl Node {
     }
 
     /// The shortest win found so far, if any.
-    fn best_win(&self) -> Option<usize> {
-        (self.best_win > 0).then_some(self.best_win as usize)
+    fn best_win(&self) -> Option<u8> {
+        (self.best_win > 0).then_some(self.best_win)
     }
 
     /// If every child is now known to be a win for the
     /// opponent, return the length of this position's loss.
-    fn completed_loss(&self) -> Option<usize> {
+    fn completed_loss(&self) -> Option<u8> {
         if self.unresolved == 0 && self.best_win == 0 && !self.can_draw {
-            Some(self.longest_loss as usize)
+            Some(self.longest_loss)
         } else {
             None
         }
@@ -641,7 +633,8 @@ struct Buckets(Vec<Vec<u32>>);
 impl Buckets {
     /// Schedule position `i` to be looked at in round
     /// `distance`.
-    fn schedule(&mut self, distance: usize, i: usize) {
+    fn schedule(&mut self, distance: u8, i: usize) {
+        let distance = usize::from(distance);
         if self.0.len() <= distance {
             self.0.resize_with(distance + 1, Vec::new);
         }
@@ -884,9 +877,12 @@ impl Tablebase {
         // stays unresolved, so it can never be counted as a
         // loss, but it can still be solved as a shorter win
         // by another move.
-        let mut round = 0;
-        while round < buckets.0.len() {
-            while let Some(i) = buckets.0[round].pop() {
+        for round in 0..=MAX_PLIES {
+            let bucket = usize::from(round);
+            if bucket >= buckets.0.len() {
+                break;
+            }
+            while let Some(i) = buckets.0[bucket].pop() {
                 let i = i as usize;
                 if codes[i] != 0 {
                     // Already solved by a shorter win.
@@ -933,7 +929,6 @@ impl Tablebase {
                     }
                 }
             }
-            round += 1;
         }
 
         // Split the values into the two tables.
@@ -1059,7 +1054,7 @@ impl Tablebase {
                 .value(board, *on_move)
                 .ok_or_else(|| format!("no table for {}", material))?;
             let agrees = match stored {
-                Win(n) | Loss(n) if n <= depth => searched == stored,
+                Win(n) | Loss(n) if usize::from(n) <= depth => searched == stored,
                 _ => !searched.terminal(),
             };
             if !agrees {
@@ -1136,7 +1131,7 @@ mod tests {
             }
         }
         assert_eq!(valid, 1 + MAX_PLIES + (MAX_PLIES + 1));
-        assert!(decode_value(MAX_PLIES as u8 + 1).is_err());
+        assert!(decode_value(MAX_PLIES + 1).is_err());
         assert!(parent_value(Loss(0)) == Win(1));
         assert!(parent_value(Win(MAX_PLIES - 1)) == Loss(MAX_PLIES));
         assert!(parent_value(Win(MAX_PLIES)) == Draw);

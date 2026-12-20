@@ -176,8 +176,8 @@ fn has_at_most(board: &Board, max: usize) -> bool {
 /// Number of plies left in the game, counting the one about
 /// to be played in the given position. The last ply is
 /// Black's move `GAME_LENGTH`.
-pub fn plies_left(posn: &Posn) -> usize {
-    (2 * GAME_LENGTH).saturating_sub(posn.ply())
+pub fn plies_left(posn: &Posn) -> u8 {
+    usize::from(MAX_PLIES).saturating_sub(posn.ply()) as u8
 }
 
 /// The value of a table result in a game with `plies_left`
@@ -188,7 +188,7 @@ pub fn plies_left(posn: &Posn) -> usize {
 /// plies cannot force a win sooner, and can always avoid
 /// losing before then, so if the game ends first it is a
 /// draw.
-pub fn in_game(value: PosnValue, plies_left: usize) -> PosnValue {
+pub fn in_game(value: PosnValue, plies_left: u8) -> PosnValue {
     match value {
         Win(n) | Loss(n) if n > plies_left => Draw,
         v => v,

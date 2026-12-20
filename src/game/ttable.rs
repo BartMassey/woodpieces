@@ -25,8 +25,7 @@
 use crate::eval::*;
 
 /// Base-2 logarithm of the number of ttable entries, or 0
-/// for no ttable. An entry takes 40 bytes, so the default
-/// of 22 gives each searching player a 160 MiB table.
+/// for no ttable. Each player allocates its own table.
 /// XXX Cannot be bigger than 2**31 (2 billion entries)
 /// because Rust doesn't allow indexing a `Vector` with
 /// `u64` and 2**32 does not fit in a `u32`.
@@ -65,6 +64,9 @@ pub struct TTEntry {
     /// moves, but only a matching count permits a cutoff.
     pub parent_moves: Option<u16>,
 }
+
+/// Include the empty slot indicator in the size shown by the CLI.
+pub const TTABLE_ENTRY_BYTES: usize = size_of::<Option<TTEntry>>();
 
 /// A ttable.
 pub struct TTable {

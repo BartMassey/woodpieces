@@ -378,7 +378,7 @@ impl NegamaxPlayer {
         killers: &mut Vec<Killers>,
         previous: Option<&Move>,
     ) -> NegamaxResult {
-        killers.resize_with(depth.min(2 * GAME_LENGTH), Killers::default);
+        killers.resize_with(depth.min(usize::from(MAX_PLIES)), Killers::default);
         let score = self.eval.material(&posn.board, posn.on_move);
         self.search(
             posn,
@@ -835,7 +835,7 @@ mod tests {
     #[test]
     fn move_40_rule() {
         let mut posn = Posn::initial();
-        assert_eq!(plies_left(&posn), 2 * GAME_LENGTH);
+        assert_eq!(plies_left(&posn), MAX_PLIES);
         posn.move_num = GAME_LENGTH;
         posn.on_move = Black;
         assert_eq!(plies_left(&posn), 1);

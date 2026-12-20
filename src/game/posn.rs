@@ -17,6 +17,10 @@ use crate::board::*;
 /// Number of moves in a complete game.
 pub const GAME_LENGTH: usize = 40;
 
+/// Longest possible win or loss, measured in plies.
+pub const MAX_PLIES: u8 = (2 * GAME_LENGTH) as u8;
+const _: () = assert!(2 * GAME_LENGTH <= u8::MAX as usize);
+
 /// Control the maintenance of Zobrist hashes for positions.
 pub static USE_HASH: AtomicBool = AtomicBool::new(true);
 
