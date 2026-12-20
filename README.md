@@ -76,20 +76,24 @@ position. It defaults to 60 seconds with `id`.
     cargo run --release --bin woodpieces -- \
         --white id --black id --clock 30 --eval evals/see.toml
 
-The engine reserves 5% of its remaining time and divides
-the rest over its turns through move 40. Before starting
-another depth it estimates the work from earlier depths.
-It starts a new depth only before the target and only if
-the forecast fits the hard limit. A search in progress
-can always use up to half a turn extra, keeping the 5%
-reserve. See
+The engine tries to reserve 100 ms or 5% of its remaining
+time, whichever is greater. Each turn it estimates how many
+searches are left from the move number and piece count. It
+budgets for 26 searches from the initial position, since
+search often solves the game well before move 40.
+
+Timed search completes at least four plies unless it proves
+the result sooner. This minimum can eat into the reserve.
+After that, it starts another depth only before the target
+and only if the forecast fits the hard limit. A search in
+progress can use up to half a turn extra within the time
+available after the reserve. See
 [the timing measurements](testing/README.md#time-management).
 
 Use `id:SECONDS` for a fixed time per move, including in
 `--analyze`. On an untimed IMCS server, bare `id` uses
-1.5 seconds per move. If time runs out even at depth one,
-fixed-time play finishes that depth. Managed play returns
-a legal move immediately.
+1.5 seconds per move. The four-ply minimum applies to
+these searches too, even on a very short clock.
 
     cargo run --release --bin woodpieces -- \
         --white id:1 --black ab:4 --ttable 18

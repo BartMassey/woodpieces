@@ -130,23 +130,8 @@ impl NegamaxPlayer {
                 NegamaxMove(None, v) => return GameOver(v),
                 NegamaxValue(_) => panic!("id failed to choose a move"),
                 NegamaxTimeout => {
-                    if let Some((m, v)) = last {
-                        return NextMove(m, Some(v));
-                    }
-                    // At flag fall do not launch an untimed
-                    // search, which could include disk I/O.
-                    if self.search_timer.as_ref().is_some_and(Timer::managed_game) {
-                        return match posn.movegen().into_iter().next() {
-                            Some(m) => NextMove(m, None),
-                            None => GameOver(Loss(0)),
-                        };
-                    }
-                    // Even the first iteration can time out.
-                    // Finish one ply without a timer.
-                    let timer = self.search_timer.take();
-                    let fallback = self.select_move(posn);
-                    self.search_timer = timer;
-                    return fallback;
+                    let (m, v) = last.expect("minimum search cannot time out");
+                    return NextMove(m, Some(v));
                 }
             }
         }
@@ -305,21 +290,25 @@ mod tests {
     }
 
     #[test]
-    fn exhausted_game_clock_does_not_retry_untimed() {
+    fn short_clocks_finish_four_plies() {
         let mut posn = Posn::initial();
-        let mut player = IDPlayer::new(None, true, White, None);
-        let NextMove(m, None) = player.select_with_clock(&mut posn, Some(Duration::ZERO)) else {
-            panic!("expected an immediate legal fallback");
-        };
-        assert!(posn == Posn::initial());
-        assert!(posn.movegen().contains(&m));
-        assert_eq!(player.negamax_player.root_searches, 1);
-        assert!(player.negamax_player.search_timer.is_none());
+        for (fixed, left) in [(None, 0), (None, 100), (Some(0.0), 0)] {
+            let mut player = IDPlayer::new(fixed, true, White, None);
+            let NextMove(m, Some(_)) =
+                player.select_with_clock(&mut posn, Some(Duration::from_millis(left)))
+            else {
+                panic!("expected a scored move");
+            };
+            assert!(posn == Posn::initial());
+            assert!(posn.movegen().contains(&m));
+            assert_eq!(player.negamax_player.search_depth, 4);
+            assert!(player.negamax_player.search_timer.is_none());
+        }
     }
 
     #[test]
     fn timeout_discards_incomplete_probes() {
-        let mut posn = Posn::initial();
+        let posn = Posn::initial();
         let first = posn.parse_move("a2-a3").unwrap();
         let mut probes = [
             NegamaxMove(Some(first.to_owned()), Playing(20)),
@@ -328,13 +317,5 @@ mod tests {
         .into_iter();
         let result = mtdf(&first, Playing(0), |_, _| probes.next().unwrap());
         assert!(matches!(result, NegamaxTimeout));
-
-        let mut player = IDPlayer::new(Some(0.0), true, White, None);
-        let NextMove(m, Some(_)) = player.select_move(&mut posn) else {
-            panic!("no timeout fallback");
-        };
-        assert!(posn == Posn::initial());
-        assert!(posn.movegen().contains(&m));
-        assert_eq!(player.negamax_player.root_searches, 2);
     }
 }

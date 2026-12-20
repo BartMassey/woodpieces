@@ -5,6 +5,9 @@ use crate::posn::Posn;
 use crate::tablebase::plies_left;
 use std::time::{Duration, Instant};
 
+/// A timed search may stop earlier only for a proven result.
+pub(super) const MIN_DEPTH: usize = 4;
+
 pub(super) struct Timer {
     start: Instant,
     limit: Duration,
@@ -21,6 +24,18 @@ struct Forecast {
     last_count: usize,
 }
 
+/// Estimate how many turns, including this one, will still
+/// need substantial search. Many games are solved well before
+/// move 40, often before reaching a tablebase position.
+fn search_turns(turns: u32, pieces: usize) -> u32 {
+    // Fit to five-minute games (see testing/README.md).
+    // Round up and stop discounting below twelve pieces.
+    // Sparse positions can still require a long search,
+    // especially with short clocks or missing tables.
+    let pieces = pieces.max(12) as u32;
+    (turns * (pieces + 3)).div_ceil(36).min(turns)
+}
+
 impl Timer {
     pub(super) fn fixed(limit: Duration) -> Self {
         Self {
@@ -31,11 +46,12 @@ impl Timer {
     }
 
     pub(super) fn managed(left: Duration, posn: &Posn, nodes: usize) -> Self {
-        // Keep 5% in reserve. Include this turn for either
-        // color, even when only Black's last ply remains.
-        let available = left - left / 20;
         let turns = u32::from(plies_left(posn)).div_ceil(2).max(1);
-        let target = available / turns;
+        // Leave time for sending moves and for the minimum
+        // search on later turns, even on a very short clock.
+        let reserve = (left / 20).max(Duration::from_millis(100));
+        let available = left.saturating_sub(reserve);
+        let target = available / search_turns(turns, posn.npieces);
         Self {
             start: Instant::now(),
             limit: target.saturating_add(target / 2).min(available),
@@ -48,23 +64,19 @@ impl Timer {
         }
     }
 
-    pub(super) fn managed_game(&self) -> bool {
-        self.forecast.is_some()
-    }
-
     /// Once started, a depth has the whole allowance,
     /// including the extra half turn.
     pub(super) fn expired(&self) -> bool {
         self.start.elapsed() >= self.limit
     }
 
-    /// Only start a new depth before the target, and only
-    /// when its predicted cost fits the hard limit.
+    /// Collect the early iteration costs too, so the first
+    /// optional depth has a forecast.
     pub(super) fn next_depth(&mut self, depth: usize, nodes: usize) -> bool {
         let Some(forecast) = &mut self.forecast else {
-            return true;
+            return depth < MIN_DEPTH || !self.expired();
         };
-        forecast.fits(depth, nodes, self.start.elapsed(), self.limit)
+        forecast.fits(depth, nodes, self.start.elapsed(), self.limit) || depth < MIN_DEPTH
     }
 }
 
@@ -102,14 +114,44 @@ mod tests {
     #[test]
     fn reserve_and_turns() {
         let start = Posn::initial();
-        let clock = Timer::managed(D::from_secs(40), &start, 0);
+        assert_eq!(search_turns(40, start.npieces), 26);
+        let clock = Timer::managed(D::from_secs(26), &start, 0);
         assert_eq!(clock.forecast.unwrap().target, D::from_millis(950));
         assert_eq!(clock.limit, D::from_millis(1425));
         for side in [White, Black] {
             let posn = Posn::new(side, 40, &start.board);
             let clock = Timer::managed(D::from_secs(1), &posn, 0);
-            assert_eq!(clock.limit, D::from_millis(950));
+            assert_eq!(clock.limit, D::from_millis(900));
             assert_eq!(clock.forecast.unwrap().target, clock.limit);
+        }
+    }
+
+    #[test]
+    fn material_and_move_limit_bound_the_estimate() {
+        for turns in 1..=40 {
+            assert!((1..=search_turns(turns, 20)).contains(&search_turns(turns, 3)));
+            assert!(search_turns(turns, 20) <= turns);
+        }
+        assert_eq!(search_turns(40, 3), 17);
+        assert_eq!(search_turns(40, 12), 17);
+        assert_eq!(search_turns(20, 20), 13);
+    }
+
+    #[test]
+    fn allow_for_sending_moves_on_short_clocks() {
+        let last = Posn::new(Black, 40, &Posn::initial().board);
+        for (left, limit) in [
+            (0, 0),
+            (27, 0),
+            (100, 0),
+            (101, 1),
+            (2000, 1900),
+            (3000, 2850),
+        ] {
+            assert_eq!(
+                Timer::managed(D::from_millis(left), &last, 0).limit,
+                D::from_millis(limit)
+            );
         }
     }
 
@@ -134,7 +176,7 @@ mod tests {
 
     #[test]
     fn skip_depth_that_would_exceed_limit() {
-        let mut f = Timer::managed(D::from_secs(40), &Posn::initial(), 0)
+        let mut f = Timer::managed(D::from_secs(26), &Posn::initial(), 0)
             .forecast
             .unwrap();
         assert!(!f.fits(1, 20, D::from_millis(400), D::from_millis(1425)));

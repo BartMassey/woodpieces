@@ -7,7 +7,7 @@
 
 //! Negamax player.
 
-use super::clock::Timer;
+use super::clock::{MIN_DEPTH, Timer};
 use crate::board::*;
 use crate::eval::*;
 use crate::game::representation::Killer;
@@ -419,6 +419,7 @@ impl NegamaxPlayer {
         self.nodes_searched += 1;
         // Check for timeout.
         if let Some(timer) = &self.search_timer
+            && self.search_depth > MIN_DEPTH
             && (depth == self.search_depth
                 || self.nodes_searched.is_multiple_of(TIMER_CHECK_INTERVAL)
                 || self
