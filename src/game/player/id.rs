@@ -7,6 +7,7 @@
 
 //! Iterative deepening with MTD(f) over windowed negamax.
 
+use super::clock::Timer;
 use crate::board::*;
 use crate::display::*;
 use crate::eval::*;
@@ -15,7 +16,7 @@ use crate::player::*;
 use crate::posn::*;
 use crate::ttable::*;
 
-use std::time::*;
+use std::time::Duration;
 
 /// ID player state.
 #[allow(clippy::upper_case_acronyms)]
@@ -60,14 +61,22 @@ impl IDPlayer {
 }
 
 impl Player for IDPlayer {
-    /// Deepen until the timer expires or the game is decided.
-    /// Expects to be called in an ongoing position.
     fn select_move(&mut self, posn: &mut Posn) -> MoveResult {
-        let search_duration = self
-            .search_duration
-            .unwrap_or_else(|| panic!("no search time heuristic yet"));
-        self.negamax_player.search_timer = Some((Instant::now(), search_duration));
-        self.negamax_player.deepen(posn, usize::from(MAX_PLIES))
+        self.select_with_clock(posn, None)
+    }
+
+    fn select_with_clock(&mut self, posn: &mut Posn, remaining: Option<Duration>) -> MoveResult {
+        let player = &mut self.negamax_player;
+        let timer = match (self.search_duration, remaining) {
+            (Some(limit), _) => Timer::fixed(limit),
+            (None, Some(left)) => Timer::managed(left, posn, player.nodes_searched),
+            // An IMCS game can be untimed.
+            (None, None) => Timer::fixed(Duration::from_millis(1500)),
+        };
+        player.search_timer = Some(timer);
+        let result = player.deepen(posn, usize::from(MAX_PLIES));
+        player.search_timer = None;
+        result
     }
 }
 
@@ -110,6 +119,11 @@ impl NegamaxPlayer {
                     if v.terminal() || depth == max_depth {
                         return NextMove(m, Some(v));
                     }
+                    if let Some(timer) = &mut self.search_timer
+                        && !timer.next_depth(depth, self.nodes_searched)
+                    {
+                        return NextMove(m, Some(v));
+                    }
                     older = last.map(|(_, v)| v);
                     last = Some((m, v));
                 }
@@ -118,6 +132,14 @@ impl NegamaxPlayer {
                 NegamaxTimeout => {
                     if let Some((m, v)) = last {
                         return NextMove(m, Some(v));
+                    }
+                    // At flag fall do not launch an untimed
+                    // search, which could include disk I/O.
+                    if self.search_timer.as_ref().is_some_and(Timer::managed_game) {
+                        return match posn.movegen().into_iter().next() {
+                            Some(m) => NextMove(m, None),
+                            None => GameOver(Loss(0)),
+                        };
                     }
                     // Even the first iteration can time out.
                     // Finish one ply without a timer.
@@ -280,6 +302,19 @@ mod tests {
         });
         assert!(matches!(result, NegamaxMove(Some(_), Playing(8))));
         assert!(probes.next().is_none());
+    }
+
+    #[test]
+    fn exhausted_game_clock_does_not_retry_untimed() {
+        let mut posn = Posn::initial();
+        let mut player = IDPlayer::new(None, true, White, None);
+        let NextMove(m, None) = player.select_with_clock(&mut posn, Some(Duration::ZERO)) else {
+            panic!("expected an immediate legal fallback");
+        };
+        assert!(posn == Posn::initial());
+        assert!(posn.movegen().contains(&m));
+        assert_eq!(player.negamax_player.root_searches, 1);
+        assert!(player.negamax_player.search_timer.is_none());
     }
 
     #[test]

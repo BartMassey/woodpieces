@@ -12,7 +12,7 @@ This is a work in progress.
 
 * Performs fixed-depth negamax alpha-beta pruned search.
 * Plays on the Internet Minichess Server.
-* Can do fixed-timer iterative deepening.
+* Plays with a game clock or a fixed time per move.
 * Has Transposition Tables with move ordering.
 * Chooses shortest-win longest-loss moves.
 * Uses endgame tables covering every position with up to
@@ -47,20 +47,16 @@ unless `--shuffle` is set.
 
 ## Iterative Deepening
 
-On this branch the timed player (`id:SECONDS`) uses MTD(f).
+The timed player uses MTD(f) with iterative deepening.
 It searches one ply with a full alpha-beta window. At each
 greater depth it starts with the previous score and makes
 zero-window searches until the lower and upper bounds meet.
 It keeps the move that established the lower bound. The
 transposition table lets these searches reuse earlier work.
 
-    cargo run --release --bin woodpieces -- \
-        --white id:1 --black ab:4 --ttable 18
-
 If late move pruning produces contradictory bounds, the
-player retries that depth with a full window. On timeout it
-plays the last completed iteration's move. If even the first
-search times out, it finishes one ply without a timer.
+player retries that depth with a full window. An unfinished
+search always yields to the last completed depth.
 
 Scores can alternate between odd and even depths. To try
 guessing from the score two plies back, add this setting to
@@ -69,6 +65,44 @@ to false and takes effect from depth three.
 
     [search]
     mtdf_two_plies = true
+
+### Time management
+
+Use `id` to share time across a game. IMCS supplies the
+time left before each move. In local play, `--clock` gives
+each side a number of seconds, starting at the supplied
+position. It defaults to 60 seconds with `id`.
+
+    cargo run --release --bin woodpieces -- \
+        --white id --black id --clock 30 --eval evals/see.toml
+
+The engine reserves 5% of its remaining time and divides
+the rest over its turns through move 40. Before starting
+another depth it estimates the work from earlier depths.
+It starts a new depth only before the target and only if
+the forecast fits the hard limit. A search in progress
+can always use up to half a turn extra, keeping the 5%
+reserve. See
+[the timing measurements](testing/README.md#time-management).
+
+Use `id:SECONDS` for a fixed time per move, including in
+`--analyze`. On an untimed IMCS server, bare `id` uses
+1.5 seconds per move. If time runs out even at depth one,
+fixed-time play finishes that depth. Managed play returns
+a legal move immediately.
+
+    cargo run --release --bin woodpieces -- \
+        --white id:1 --black ab:4 --ttable 18
+
+In self-play, `--clock` sets an enforced game clock for
+both players and selects `id` unless `--player` is given.
+With neither option the default remains `id:1.5` without
+a game clock. A clock loss adds `timeout=W` or `timeout=B`
+to the trace. Use a fresh trace for each time control.
+
+    cargo build --release --bin woodpieces --bin self-play
+    target/release/self-play --clock 30 --games 2 --jobs 1 \
+        --trace target/clock-30.txt
 
 ## Positional Evaluation
 
@@ -107,8 +141,10 @@ because SEE already counts undefended captures.
 The `endgame` program builds endgame tables by retrograde
 analysis; see `doc/endgame/plan.md`. Give `woodpieces` the
 option `--tablebase tablebases` to have its searching
-players use them: they play won and lost endgames straight
-from the tables, and use exact table values inside search.
+players use them. They play won and lost endgames straight
+from the tables and use exact table values inside search.
+With all successors covered, a drawn position is also
+settled at depth one. All probes respect the move-40 rule.
 
 The tables for up to five pieces take 2.3 GB, too much for
 the repository. They are available on request: ask Bart.
@@ -128,7 +164,6 @@ four pieces take seconds and 29 MB.
 Will possibly be done:
 
 * Improved heuristic
-* Heuristic time management
 * Think on opponent's time
 * Search Extensions
 

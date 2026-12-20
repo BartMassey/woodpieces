@@ -20,6 +20,7 @@ use std::io::{BufReader, stderr};
 use std::net::TcpStream;
 use std::process::exit;
 use std::str::FromStr;
+use std::time::Duration;
 
 extern crate encoding;
 use self::encoding::all::ASCII;
@@ -193,7 +194,60 @@ impl IMCSPlayer {
     }
 }
 
+/// Parse the MM:SS.mmm clock from an IMCS move request.
+fn parse_clock(text: &str) -> Option<Duration> {
+    let (minutes, rest) = text.split_once(':')?;
+    let (seconds, millis) = rest.split_once('.')?;
+    if minutes.is_empty()
+        || seconds.len() != 2
+        || millis.len() != 3
+        || ![minutes, seconds, millis]
+            .iter()
+            .all(|s| s.bytes().all(|c| c.is_ascii_digit()))
+    {
+        return None;
+    }
+    let seconds = seconds.parse::<u64>().ok()?;
+    if seconds >= 60 {
+        return None;
+    }
+    let total = minutes
+        .parse::<u64>()
+        .ok()?
+        .checked_mul(60)?
+        .checked_add(seconds)?;
+    Some(Duration::new(
+        total,
+        millis.parse::<u32>().ok()? * 1_000_000,
+    ))
+}
+
+/// IMCS puts the time of the player being asked first,
+/// regardless of color. A dash means untimed.
+fn request_time(request: &str) -> Result<Option<Duration>, &'static str> {
+    let words: Vec<_> = request.split_whitespace().collect();
+    let ["?", ours, theirs] = words[..] else {
+        return Err("expected a move request");
+    };
+    if theirs != "-" {
+        parse_clock(theirs).ok_or("bad opponent clock")?;
+    }
+    match ours {
+        "-" => Ok(None),
+        _ => parse_clock(ours).map(Some).ok_or("bad player clock"),
+    }
+}
+
 impl Player for IMCSPlayer {
+    fn request_move(&mut self, cpu_posn: &Posn) -> Option<Duration> {
+        assert_eq!(self.color, cpu_posn.on_move);
+        if self.read_posn() != *cpu_posn {
+            report_fail!("position mismatch")
+        }
+        let req = self.server.get_nonempty_line(true);
+        request_time(&req).unwrap_or_else(|e| report_fail!("{}: {}", e, req))
+    }
+
     /// Obtain a move from the opponent.
     fn select_move(&mut self, posn: &mut Posn) -> MoveResult {
         assert!(self.color == posn.on_move.opponent());
@@ -244,15 +298,26 @@ impl Player for IMCSPlayer {
 
     fn report_move(&mut self, cpu_posn: &Posn, cpu_move: &Move) {
         assert!(self.color == cpu_posn.on_move);
-        let posn = self.read_posn();
-        if posn != *cpu_posn {
-            report_fail!("position mismatch")
-        };
-        let req = self.server.get_nonempty_line(true);
-        let req_words: Vec<&str> = req.split(' ').collect();
-        if req_words.len() != 3 || req_words[0] != "?" {
-            report_fail!("bad request")
-        }
         self.server.send(&format!("{}", cpu_move));
+    }
+}
+
+#[test]
+fn imcs_move_clocks() {
+    assert_eq!(
+        request_time("? 01:02.003 00:00.004"),
+        Ok(Some(Duration::from_millis(62_003)))
+    );
+    assert_eq!(request_time("? 00:00.000 -"), Ok(Some(Duration::ZERO)));
+    assert_eq!(request_time("? - 10:00.000"), Ok(None));
+    for bad in [
+        "! a1-a2",
+        "? -",
+        "? - - -",
+        "? 01:60.000 -",
+        "? - 00:05.99",
+        "? 18446744073709551615:00.000 -",
+    ] {
+        assert!(request_time(bad).is_err());
     }
 }

@@ -7,6 +7,7 @@
 
 //! Negamax player.
 
+use super::clock::Timer;
 use crate::board::*;
 use crate::eval::*;
 use crate::game::representation::Killer;
@@ -20,7 +21,6 @@ use std::cell::RefCell;
 use std::cmp::*;
 use std::collections::VecDeque;
 use std::rc::Rc;
-use std::time::*;
 
 /// Check the clock often enough for short searches, and
 /// before possible disk I/O for endgame tables.
@@ -54,8 +54,8 @@ pub struct NegamaxPlayer {
     pub nodes_searched: usize,
     /// Cumulative root attempts, including retries.
     pub root_searches: usize,
-    /// Start time and duration of current search, if ID.
-    pub search_timer: Option<(Instant, Duration)>,
+    /// Active only for timed iterative deepening.
+    pub(super) search_timer: Option<Timer>,
     /// Transposition table if desired.
     pub ttable: Option<Box<TTable>>,
     /// Endgame tables if desired.
@@ -418,14 +418,14 @@ impl NegamaxPlayer {
         }
         self.nodes_searched += 1;
         // Check for timeout.
-        if let Some((start_time, search_duration)) = self.search_timer
+        if let Some(timer) = &self.search_timer
             && (depth == self.search_depth
                 || self.nodes_searched.is_multiple_of(TIMER_CHECK_INTERVAL)
                 || self
                     .tablebase
                     .as_ref()
                     .is_some_and(|tb| posn.npieces <= tb.borrow().max_pieces()))
-            && start_time.elapsed() >= search_duration
+            && timer.expired()
         {
             return NegamaxTimeout;
         }
@@ -915,6 +915,17 @@ mod tests {
         let mut late = Posn::new(White, GAME_LENGTH - 6, &start);
         assert_eq!(plies_left(&late), 14);
         assert!(players[0].table_move(&mut late).is_none());
+        // The root shortcut leaves draws to normal move
+        // ordering. Exact child scores still settle this
+        // draw on the first iteration, even with a clock.
+        let mut search = player(White);
+        search.search_timer = Some(Timer::managed(std::time::Duration::from_secs(60), &late, 0));
+        assert!(matches!(
+            search.deepen(&mut late, 4),
+            NextMove(_, Some(Draw))
+        ));
+        assert_eq!(search.search_depth, 1);
+        assert_eq!(search.root_searches, 1);
         let mut in_time = Posn::new(White, GAME_LENGTH - 7, &start);
         assert!(players[0].table_move(&mut in_time).is_some());
 

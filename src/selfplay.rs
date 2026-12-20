@@ -15,10 +15,10 @@
 //! request and see when the game is over, and times both
 //! sides.
 //!
-//! There is no referee: both sides are trusted to move
-//! legally, and a move that is not legal stops the game as
-//! a failure. Clocks are shown to the clients but not
-//! enforced.
+//! An illegal move is a failed game. When a game clock is
+//! set, running out of time is a loss. The trace records
+//! the losing side as `timeout=W` or `timeout=B` and omits
+//! any move received after the flag fell.
 //!
 //! # Trace Format
 //!
@@ -82,8 +82,8 @@ struct Config {
     player: String,
     /// The endgame table directory the engines use, if any.
     tablebase: Option<String>,
-    /// Clock time shown to each side at the start.
-    clock: Duration,
+    /// Time per side for the entire game, if enforced.
+    clock: Option<Duration>,
     /// Longest wait for an engine to connect or move.
     timeout: Duration,
     /// Directory for the engines' standard error, if any.
@@ -94,6 +94,8 @@ struct Config {
 struct Record {
     /// The winner, or `None` for a draw.
     winner: Option<Color>,
+    /// Side that ran out of time, if any.
+    timeout: Option<Color>,
     /// Time used by White and by Black.
     used: [Duration; 2],
     /// The moves played.
@@ -116,7 +118,7 @@ impl fmt::Display for Record {
         };
         write!(
             f,
-            "{} {:.1} {:.1}",
+            "{} {:.3} {:.3}",
             result,
             self.used[0].as_secs_f64(),
             self.used[1].as_secs_f64(),
@@ -131,6 +133,9 @@ impl fmt::Display for Record {
         }
         if self.start > 0 {
             write!(f, " start={}", self.start)?;
+        }
+        if let Some(side) = self.timeout {
+            write!(f, " timeout={}", side)?;
         }
         for m in &self.moves {
             write!(f, " {}", m)?;
@@ -200,6 +205,45 @@ impl Client {
         self.writer.write_all(format!("{}\r\n", line).as_bytes())
     }
 
+    /// A late reply cannot win, even if it was already
+    /// buffered when we checked the clock. Bound the socket
+    /// wait too, so a silent engine loses on time.
+    fn receive_move(
+        &mut self,
+        start: Instant,
+        left: Option<Duration>,
+    ) -> anyhow::Result<Option<String>> {
+        let Some(left) = left else {
+            return self.receive().map(Some);
+        };
+        loop {
+            let wait = left.saturating_sub(start.elapsed());
+            if wait.is_zero() {
+                return Ok(None);
+            }
+            self.reader.get_ref().set_read_timeout(Some(wait))?;
+            let mut line = String::new();
+            let read = self.reader.read_line(&mut line);
+            if start.elapsed() >= left {
+                return Ok(None);
+            }
+            match read {
+                Ok(0) => bail!("client disconnected"),
+                Ok(_) if line.trim().is_empty() => continue,
+                Ok(_) => return Ok(Some(line.trim().to_string())),
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    continue;
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+
     /// Receive the next nonempty line, without its line
     /// ending.
     fn receive(&mut self) -> anyhow::Result<String> {
@@ -240,7 +284,10 @@ impl Client {
 }
 
 /// Show a clock time as IMCS does: `01:00.000`.
-fn show_clock(t: Duration) -> String {
+fn show_clock(t: Option<Duration>) -> String {
+    let Some(t) = t else {
+        return "-".into();
+    };
     let ms = t.as_millis();
     format!("{:02}:{:06.3}", ms / 60_000, (ms % 60_000) as f64 / 1000.0)
 }
@@ -438,6 +485,7 @@ fn play(config: &Config, game_id: usize, pairing: &Pairing) -> anyhow::Result<Re
     clients[1].send(&format!("106 B {} {} game starts", clock, clock))?;
 
     let mut used = [Duration::ZERO; 2];
+    let mut timeout = None;
     let mut moves = pairing.start.clone();
     let winner = loop {
         let side = posn.on_move;
@@ -447,18 +495,25 @@ fn play(config: &Config, game_id: usize, pairing: &Pairing) -> anyhow::Result<Re
         if legal.is_empty() {
             break Some(side.opponent());
         }
-        let remaining = |i: usize| show_clock(config.clock.saturating_sub(used[i]));
+        let remaining = |i: usize| config.clock.map(|time| time.saturating_sub(used[i]));
         let client = &mut clients[me];
         client.send("")?;
         for line in posn.to_string().lines() {
             client.send(line)?;
         }
         client.send("")?;
-        client.send(&format!("? {} {}", remaining(me), remaining(them)))?;
+        let left = remaining(me);
+        let request = format!("? {} {}", show_clock(left), show_clock(remaining(them)));
         let start = Instant::now();
+        client.send(&request)?;
         let reply = client
-            .receive()
+            .receive_move(start, left)
             .with_context(|| format!("waiting for {} to move", side))?;
+        let Some(reply) = reply else {
+            used[me] = config.clock.unwrap();
+            timeout = Some(side);
+            break Some(side.opponent());
+        };
         used[me] += start.elapsed();
         let Some(m) = legal.into_iter().find(|m| m.to_string() == reply) else {
             bail!("{} sent {:?}, not a legal move", side, reply);
@@ -480,14 +535,24 @@ fn play(config: &Config, game_id: usize, pairing: &Pairing) -> anyhow::Result<Re
         Some(Black) => ("232", "B wins"),
         None => ("230", "draw"),
     };
+    let text = if timeout.is_some() {
+        format!("{} on opponent time", text)
+    } else {
+        text.to_string()
+    };
     for client in &mut clients {
         let _ = client.send(&format!("= {}", text));
         let _ = client.send(&format!("{} {}", code, text));
     }
     drop(clients);
-    engines.finish(Duration::from_secs(5));
+    // A flagged engine may still be thinking. Reap it
+    // promptly.
+    if timeout.is_none() {
+        engines.finish(Duration::from_secs(5));
+    }
     Ok(Record {
         winner,
+        timeout,
         used,
         moves,
         scheduled: pairing.scheduled,
@@ -523,6 +588,7 @@ struct Totals {
     draws: usize,
     plies: usize,
     failures: usize,
+    timeouts: usize,
 }
 
 /// Report bad usage and exit.
@@ -539,7 +605,12 @@ fn run() -> anyhow::Result<()> {
     opts.optopt("", "trace", "append game records to FILE", "FILE");
     opts.optopt("", "games", "total games wanted (default 10000)", "N");
     opts.optopt("", "jobs", "games at once (default: one per CPU)", "N");
-    opts.optopt("", "player", "engine player (default id:1.5)", "PLAYER");
+    opts.optopt(
+        "",
+        "player",
+        "engine player (default id with --clock, id:1.5 otherwise)",
+        "PLAYER",
+    );
     opts.optopt("", "tablebase", "engines consult tables in DIR", "DIR");
     opts.optopt("", "white-eval", "weights file for White's engine", "FILE");
     opts.optopt("", "black-eval", "weights file for Black's engine", "FILE");
@@ -550,7 +621,12 @@ fn run() -> anyhow::Result<()> {
          White's weights file then Black's, - for the default",
         "FILE",
     );
-    opts.optopt("", "clock", "clock shown to each side (default 60)", "SECS");
+    opts.optopt(
+        "",
+        "clock",
+        "game seconds per side (default 60 with id)",
+        "SECS",
+    );
     opts.optopt("", "engine", "woodpieces executable", "PATH");
     opts.optopt("", "log-dir", "save engine standard error in DIR", "DIR");
     let matches = match opts.parse(&args[1..]) {
@@ -581,11 +657,21 @@ fn run() -> anyhow::Result<()> {
     if let Some(dir) = &log_dir {
         fs::create_dir_all(dir)?;
     }
+    let mut clock = matches
+        .opt_str("clock")
+        .as_deref()
+        .map(game_clock)
+        .transpose()?;
+    let default = if clock.is_some() { "id" } else { "id:1.5" };
+    let player = matches.opt_str("player").unwrap_or_else(|| default.into());
+    if player == "id" {
+        clock.get_or_insert(Duration::from_secs(60));
+    }
     let config = Config {
         engine,
-        player: matches.opt_str("player").unwrap_or("id:1.5".to_string()),
+        player,
         tablebase: matches.opt_str("tablebase"),
-        clock: Duration::from_secs(number("clock", 60) as u64),
+        clock,
         timeout: Duration::from_secs(120),
         log_dir,
     };
@@ -653,6 +739,9 @@ fn run() -> anyhow::Result<()> {
                         exit(1);
                     }
                     t.games += 1;
+                    if record.timeout.is_some() {
+                        t.timeouts += 1;
+                    }
                     match record.winner {
                         Some(color) => t.wins[color as usize] += 1,
                         None => t.draws += 1,
@@ -679,6 +768,9 @@ fn run() -> anyhow::Result<()> {
         }
     });
     let t = totals.into_inner().unwrap();
+    if t.timeouts > 0 {
+        eprintln!("{} games decided on time", t.timeouts);
+    }
     eprintln!(
         "played {} games: W {} B {} D {}; {} failed",
         t.games, t.wins[0], t.wins[1], t.draws, t.failures
@@ -690,5 +782,46 @@ fn main() {
     if let Err(e) = run() {
         eprintln!("self-play: {:#}", e);
         exit(1);
+    }
+}
+
+#[cfg(test)]
+mod clock_tests {
+    use super::*;
+
+    #[test]
+    fn clock_format() {
+        assert_eq!(show_clock(None), "-");
+        assert_eq!(show_clock(Some(game_clock("61.003").unwrap())), "01:01.003");
+        for s in ["NaN", "inf", "0", "-1", "0.0001"] {
+            assert!(game_clock(s).is_err());
+        }
+    }
+
+    #[test]
+    fn late_and_silent_clients_lose_on_time() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (stream, _) = listener.accept().unwrap();
+        let mut client = Client::new(stream, Duration::from_secs(1)).unwrap();
+        let now = Instant::now();
+        peer.write_all(b"a2-a3\r\n").unwrap();
+        assert_eq!(
+            client.receive_move(now, Some(Duration::ZERO)).unwrap(),
+            None
+        );
+        assert_eq!(
+            client
+                .receive_move(now, Some(Duration::from_secs(1)))
+                .unwrap()
+                .as_deref(),
+            Some("a2-a3")
+        );
+        assert_eq!(
+            client
+                .receive_move(Instant::now(), Some(Duration::from_millis(5)))
+                .unwrap(),
+            None
+        );
     }
 }

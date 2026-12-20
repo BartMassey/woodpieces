@@ -21,6 +21,7 @@ use std::env;
 use std::fs::File;
 use std::process::exit;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 /// Number of endgame table values to cache.
 const TABLEBASE_CACHE_ENTRIES: usize = 1 << 20;
@@ -29,12 +30,11 @@ const TABLEBASE_CACHE_ENTRIES: usize = 1 << 20;
 /// result.
 fn play_game(
     posn: &mut Posn,
-    white: &mut Box<dyn Player>,
-    black: &mut Box<dyn Player>,
+    mut white: Box<dyn Player>,
+    mut black: Box<dyn Player>,
+    clock: Option<Duration>,
 ) -> anyhow::Result<Option<Color>> {
-    // XXX Apparently since result is provably only assigned
-    // once, the compiler does not need it to be
-    // mutable. Which is weird.
+    let mut remaining = [clock; 2];
     let result;
     let mut on_move;
     // Make and display moves until the game is over.
@@ -43,10 +43,23 @@ fn play_game(
         display!("{}", posn);
         // Obtain and display the chosen move.
         on_move = posn.on_move;
-        let selection = match on_move {
-            White => white.select_move(posn),
-            Black => black.select_move(posn),
+        let (player, opponent) = match on_move {
+            White => (&mut *white, &mut *black),
+            Black => (&mut *black, &mut *white),
         };
+        // The IMCS player represents our opponent, but owns
+        // the connection carrying our clock and move request.
+        let local = &mut remaining[on_move as usize];
+        let time = opponent.request_move(posn).or(*local);
+        let start = Instant::now();
+        let selection = player.select_with_clock(posn, time);
+        if let Some(left) = local {
+            *left = left.saturating_sub(start.elapsed());
+            if left.is_zero() {
+                displayln!("{} ran out of time", on_move);
+                return Ok(Some(on_move.opponent()));
+            }
+        }
         match selection {
             NextMove(chosen_move, opt_value) => {
                 if let Some(move_value) = opt_value {
@@ -57,10 +70,7 @@ fn play_game(
                 displayln!();
                 // Report the move to the other side.
                 // Usually it will be ignored.
-                match on_move {
-                    White => black.report_move(posn, &chosen_move),
-                    Black => white.report_move(posn, &chosen_move),
-                };
+                opponent.report_move(posn, &chosen_move);
                 // Make the move and return the win or draw if
                 // the game is over.
                 let (move_result, _) = posn.make_move(&chosen_move);
@@ -151,15 +161,19 @@ fn get_player(
             }
         }
         "id" => {
-            if desc.len() != 2 {
-                return None;
-            };
-            let time = match desc[1].parse::<f32>() {
-                Ok(t) => t,
-                Err(_) => return None,
+            let time = match desc.as_slice() {
+                [_] if !analyze => None,
+                [_, seconds] => {
+                    let t = seconds.parse::<f32>().ok()?;
+                    if !t.is_finite() || t < 0.0 {
+                        return None;
+                    }
+                    Some(t)
+                }
+                _ => return None,
             };
             let tt = TTable::boxed();
-            let player = IDPlayer::new(Some(time), true, color, tt);
+            let player = IDPlayer::new(time, true, color, tt);
             Some(Box::new(player.with_tablebase(tablebase).with_eval(eval)))
         }
         "offer" => {
@@ -244,9 +258,24 @@ fn run_game(
     tablebase: Option<&SharedTablebase>,
 ) -> anyhow::Result<()> {
     let eval = load_eval(args)?;
-    let mut white = select_player(opts, args, "white", tablebase, eval);
-    let mut black = select_player(opts, args, "black", tablebase, eval);
-    let result = play_game(posn, &mut white, &mut black)?;
+    let players = [args.opt_str("white"), args.opt_str("black")];
+    let mut clock = args
+        .opt_str("clock")
+        .as_deref()
+        .map(game_clock)
+        .transpose()?;
+    if players
+        .iter()
+        .flatten()
+        .any(|p| p.starts_with("offer:") || p.starts_with("accept:"))
+    {
+        anyhow::ensure!(clock.is_none(), "IMCS supplies the game clock");
+    } else if players.iter().flatten().any(|p| p == "id") {
+        clock.get_or_insert(Duration::from_secs(60));
+    }
+    let white = select_player(opts, args, "white", tablebase, eval);
+    let black = select_player(opts, args, "black", tablebase, eval);
+    let result = play_game(posn, white, black, clock)?;
     match result {
         Some(color) => displayln!("{} wins", color),
         None => displayln!("draw"),
@@ -314,7 +343,8 @@ fn usage(opts: &Options) -> ! {
                       heuristic\n    \
                       negamax:<depth>\n    \
                       ab:<depth>\n    \
-                      id:<seconds> (MTD(f))\n    \
+                      id (MTD(f), use the game clock)\n    \
+                      id:<seconds> (MTD(f), fixed time per move)\n    \
                       offer:<password>[:username[:host[:port]]]\n    \
                       accept:<game-id>:<password>\
                       [:username[:host[:port]]]\n"
@@ -329,6 +359,12 @@ fn run() -> anyhow::Result<()> {
     let mut opts = Options::new();
     opts.optopt("", "white", "white player", "PLAYER");
     opts.optopt("", "black", "black player", "PLAYER");
+    opts.optopt(
+        "",
+        "clock",
+        "local game seconds per side (default 60 with id)",
+        "SECONDS",
+    );
     opts.optopt(
         "",
         "analyze",
@@ -463,5 +499,54 @@ fn main() {
     if let Err(e) = run() {
         println!("woodpieces: {}", e);
         std::process::exit(1);
+    }
+}
+
+#[test]
+fn request_precedes_search_for_either_color() {
+    use std::cell::Cell;
+    struct Server(Rc<Cell<bool>>);
+    struct Engine(Rc<Cell<bool>>);
+    impl Player for Server {
+        fn request_move(&mut self, _: &Posn) -> Option<Duration> {
+            assert!(!self.0.replace(true));
+            Some(Duration::from_millis(123))
+        }
+        fn select_move(&mut self, _: &mut Posn) -> MoveResult {
+            unreachable!()
+        }
+        fn report_move(&mut self, _: &Posn, _: &Move) {
+            assert!(self.0.replace(false));
+        }
+    }
+    impl Player for Engine {
+        fn select_move(&mut self, _: &mut Posn) -> MoveResult {
+            unreachable!()
+        }
+        fn select_with_clock(&mut self, posn: &mut Posn, left: Option<Duration>) -> MoveResult {
+            assert!(self.0.get());
+            assert_eq!(left, Some(Duration::from_millis(123)));
+            let mv = if posn.on_move == White {
+                "a1-a2"
+            } else {
+                "a2-a1"
+            };
+            NextMove(posn.parse_move(mv).unwrap(), None)
+        }
+    }
+    for side in [White, Black] {
+        let pending = Rc::new(Cell::new(false));
+        let engine: Box<dyn Player> = Box::new(Engine(pending.clone()));
+        let server: Box<dyn Player> = Box::new(Server(pending.clone()));
+        let (w, b) = if side == White {
+            (engine, server)
+        } else {
+            (server, engine)
+        };
+        let mut posn = format!("1 {side}\n.....\n.....\n.....\n.....\nk....\nK....\n")
+            .parse()
+            .unwrap();
+        assert_eq!(play_game(&mut posn, w, b, None).unwrap(), Some(side));
+        assert!(!pending.get());
     }
 }
