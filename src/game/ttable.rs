@@ -21,6 +21,8 @@
 //! iteration. Prefer a deeper search of the same position.
 
 use crate::eval::*;
+use crate::posn::{MAX_PLIES, Posn};
+use crate::tablebase::plies_left;
 
 /// Base-2 logarithm of the number of ttable entries, or 0
 /// for no ttable. Each player allocates its own table.
@@ -52,6 +54,37 @@ pub enum Probe {
     Window(PosnValue, PosnValue),
 }
 
+/// A cached score also depends on inputs absent from the
+/// board hash. Compare this whole context before using a
+/// score or combining bounds. Move ordering needs only the
+/// hash, so keep the context separate from it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SearchContext {
+    depth: u8,
+    plies_left: u8,
+    parent_moves: Option<u16>,
+}
+
+impl SearchContext {
+    /// The game always ends within MAX_PLIES, even if the
+    /// caller requested a longer search.
+    pub fn new(posn: &Posn, depth: usize, eval: &Eval, parent_moves: Option<usize>) -> Self {
+        // One ply above a leaf, estimated mobility still
+        // uses the parent's move count. At greater depths
+        // both counts come from within this search.
+        let parent_moves = if depth == 1 && eval.estimates_mobility() {
+            parent_moves.map(|n| u16::try_from(n).expect("too many legal moves"))
+        } else {
+            None
+        };
+        Self {
+            depth: depth.min(usize::from(MAX_PLIES)) as u8,
+            plies_left: plies_left(posn),
+            parent_moves,
+        }
+    }
+}
+
 /// Bounds from one position at one depth. An absent bound
 /// is different from a proven extreme such as Loss(0).
 #[derive(Clone, Copy)]
@@ -63,19 +96,18 @@ pub struct TTEntry {
     pub lower: Option<PosnValue>,
     /// Least upper bound found so far.
     pub upper: Option<PosnValue>,
-    /// Depth of the search in plies from the current node.
-    pub depth: usize,
-    /// The position hash omits the move number. A forced
-    /// win may become a draw as the move limit approaches.
-    pub plies_left: u8,
-    /// Parent move count for a one-ply search with estimated
-    /// mobility. The same board reached by another path can
-    /// have a different estimate. Its score still helps order
-    /// moves, but only a matching count permits a cutoff.
-    pub parent_moves: Option<u16>,
+    /// Conditions under which these bounds were determined.
+    pub context: SearchContext,
 }
 
 impl TTEntry {
+    /// A new bound conflicts if the old and new intervals
+    /// have no value in common.
+    fn conflicts(&self, value: PosnValue, bound: Bound) -> bool {
+        (bound != Lower && self.lower.is_some_and(|lo| value < lo))
+            || (bound != Upper && self.upper.is_some_and(|hi| value > hi))
+    }
+
     /// Refine one side of the interval. Selective search
     /// can change its mind on a retry. If bounds cross,
     /// discard the conflicting old bound instead of treating
@@ -119,15 +151,29 @@ pub const TTABLE_ENTRY_BYTES: usize = size_of::<Option<TTEntry>>();
 pub struct TTable {
     /// Actual TTable entries, if hit.
     contents: Vec<Option<TTEntry>>,
+    conflicts: usize,
 }
 
 impl TTable {
     /// Create a new ttable with `2**TTABLE_LG_SIZE` entries.
     pub fn empty() -> TTable {
         let size = 1 << unsafe { TTABLE_LG_SIZE };
-        let mut contents = Vec::with_capacity(size);
-        contents.resize(size, None);
-        TTable { contents }
+        Self::with_capacity(size)
+    }
+
+    /// Make a table with a power-of-two number of slots.
+    pub fn with_capacity(size: usize) -> Self {
+        assert!(size.is_power_of_two());
+        Self {
+            contents: vec![None; size],
+            conflicts: 0,
+        }
+    }
+
+    /// Count contradictory results for matching contexts.
+    /// Without selective pruning this should stay zero.
+    pub fn conflicts(&self) -> usize {
+        self.conflicts
     }
 
     /// Create a new ttable as by `empty()`, unless
@@ -147,17 +193,9 @@ impl TTable {
 
     /// Store the value and bound found for this position
     /// at the given search depth.
-    pub fn insert(
-        &mut self,
-        hash: u64,
-        value: PosnValue,
-        bound: Bound,
-        depth: usize,
-        plies_left: u8,
-        parent_moves: Option<u16>,
-    ) {
+    pub fn insert(&mut self, hash: u64, value: PosnValue, bound: Bound, context: SearchContext) {
         // Skip static evaluations, but always save final positions.
-        if depth == 0 && !value.terminal() {
+        if context.depth == 0 && !value.terminal() {
             return;
         }
         let i = self.compute_index(hash);
@@ -165,15 +203,15 @@ impl TTable {
         if let Some(entry) = slot
             && entry.hash == hash
         {
-            if entry.depth > depth {
+            if entry.context.depth > context.depth {
                 return;
             }
             // Only combine bounds on the same evaluation.
             // A new horizon, clock or estimate starts over.
-            if entry.depth == depth
-                && entry.plies_left == plies_left
-                && entry.parent_moves == parent_moves
-            {
+            if entry.context == context {
+                if entry.conflicts(value, bound) {
+                    self.conflicts += 1;
+                }
                 if entry.lower != entry.upper || bound == Exact {
                     entry.record(value, bound);
                 }
@@ -184,9 +222,7 @@ impl TTable {
             hash,
             lower: None,
             upper: None,
-            depth,
-            plies_left,
-            parent_moves,
+            context,
         };
         entry.record(value, bound);
         *slot = Some(entry);
@@ -200,18 +236,13 @@ impl TTable {
         &self,
         hash: u64,
         (mut alpha, mut beta): (PosnValue, PosnValue),
-        depth: usize,
-        plies_left: u8,
-        parent_moves: Option<u16>,
+        context: SearchContext,
     ) -> Probe {
         use Probe::*;
         let Some(entry) = self.entry(hash) else {
             return Window(alpha, beta);
         };
-        if entry.depth != depth
-            || entry.plies_left != plies_left
-            || entry.parent_moves != parent_moves
-        {
+        if entry.context != context {
             return Window(alpha, beta);
         }
         if let Some(lo) = entry.lower {
@@ -251,13 +282,17 @@ mod tests {
     use super::Probe::*;
     use super::*;
 
-    use crate::posn::MAX_PLIES;
-
     const OPEN: (PosnValue, PosnValue) = (Loss(0), Win(0));
 
     fn small_table() -> TTable {
-        TTable {
-            contents: vec![None; 4],
+        TTable::with_capacity(4)
+    }
+
+    fn context(depth: usize) -> SearchContext {
+        SearchContext {
+            depth: depth.try_into().unwrap(),
+            plies_left: MAX_PLIES,
+            parent_moves: None,
         }
     }
 
@@ -266,19 +301,19 @@ mod tests {
         let mut table = small_table();
         let hash = 17;
         let value = Playing(0);
-        table.insert(hash, value, Exact, 9, MAX_PLIES, None);
+        table.insert(hash, value, Exact, context(9));
         // An exact value settles any window at this depth.
-        // Neither a shallower search nor a
-        // single bound at the same depth replaces it.
-        table.insert(hash, Playing(50), Exact, 8, MAX_PLIES, None);
-        table.insert(hash, Playing(100), Lower, 9, MAX_PLIES, None);
-        assert_eq!(table.lookup(hash, OPEN, 9, MAX_PLIES, None), Cutoff(value));
+        // Neither a shallower search nor a single bound
+        // at the same depth replaces it.
+        table.insert(hash, Playing(50), Exact, context(8));
+        table.insert(hash, Playing(100), Lower, context(9));
+        assert_eq!(table.lookup(hash, OPEN, context(9)), Cutoff(value));
         assert_eq!(
-            table.lookup(hash, (Playing(5), Win(0)), 9, MAX_PLIES, None),
+            table.lookup(hash, (Playing(5), Win(0)), context(9)),
             Cutoff(value)
         );
         assert_eq!(
-            table.lookup(hash, OPEN, 10, MAX_PLIES, None),
+            table.lookup(hash, OPEN, context(10)),
             Window(Loss(0), Win(0))
         );
         assert_eq!(table.guess(hash), Some(value));
@@ -286,9 +321,9 @@ mod tests {
         // A different hash in the same slot is a miss.
         let other = hash + 4;
         assert!(table.guess(other).is_none());
-        table.insert(other, value, Exact, 0, MAX_PLIES, None);
+        table.insert(other, value, Exact, context(0));
         assert_eq!(table.guess(hash), Some(value));
-        table.insert(other, Win(1), Exact, 0, MAX_PLIES, None);
+        table.insert(other, Win(1), Exact, context(0));
         assert_eq!(table.guess(other), Some(Win(1)));
         assert!(table.guess(hash).is_none());
     }
@@ -298,20 +333,20 @@ mod tests {
         for value in [Playing(25), Draw, Win(3), Loss(2)] {
             for bound in [Exact, Lower, Upper] {
                 let mut table = small_table();
-                table.insert(0, value, bound, 4, MAX_PLIES, None);
+                table.insert(0, value, bound, context(4));
                 let window = match bound {
                     Exact => OPEN,
                     Lower => (Loss(0), value),
                     Upper => (value, Win(0)),
                 };
-                assert_eq!(table.lookup(0, window, 4, MAX_PLIES, None), Cutoff(value));
+                assert_eq!(table.lookup(0, window, context(4)), Cutoff(value));
                 for depth in [0, 3, 5] {
                     assert_eq!(
-                        table.lookup(0, window, depth, MAX_PLIES, None),
+                        table.lookup(0, window, context(depth)),
                         Window(window.0, window.1)
                     );
                     assert_eq!(
-                        table.lookup(0, OPEN, depth, MAX_PLIES, None),
+                        table.lookup(0, OPEN, context(depth)),
                         Window(Loss(0), Win(0))
                     );
                 }
@@ -325,50 +360,37 @@ mod tests {
         let mut table = small_table();
         let (lo, hi) = (Playing(-25), Playing(50));
         for depth in [1, 2] {
-            table.insert(0, lo, Lower, depth, MAX_PLIES, None);
+            table.insert(0, lo, Lower, context(depth));
             assert_eq!(table.guess(0), Some(lo));
-            assert_eq!(
-                table.lookup(0, OPEN, depth, MAX_PLIES, None),
-                Window(lo, Win(0))
-            );
-            table.insert(0, hi, Upper, depth, MAX_PLIES, None);
+            assert_eq!(table.lookup(0, OPEN, context(depth)), Window(lo, Win(0)));
+            table.insert(0, hi, Upper, context(depth));
             // Neither weaker bound should displace a stronger one.
-            table.insert(0, Playing(-50), Lower, depth, MAX_PLIES, None);
-            table.insert(0, Playing(75), Upper, depth, MAX_PLIES, None);
+            table.insert(0, Playing(-50), Lower, context(depth));
+            table.insert(0, Playing(75), Upper, context(depth));
             assert_eq!(table.guess(0), Some(hi));
+            assert_eq!(table.lookup(0, OPEN, context(depth)), Window(lo, hi));
+            assert_eq!(table.lookup(0, (Loss(0), lo), context(depth)), Cutoff(lo));
+            assert_eq!(table.lookup(0, (hi, Win(0)), context(depth)), Cutoff(hi));
             assert_eq!(
-                table.lookup(0, OPEN, depth, MAX_PLIES, None),
-                Window(lo, hi)
-            );
-            assert_eq!(
-                table.lookup(0, (Loss(0), lo), depth, MAX_PLIES, None),
-                Cutoff(lo)
-            );
-            assert_eq!(
-                table.lookup(0, (hi, Win(0)), depth, MAX_PLIES, None),
-                Cutoff(hi)
-            );
-            assert_eq!(
-                table.lookup(0, (Draw, Playing(20)), depth, MAX_PLIES, None),
+                table.lookup(0, (Draw, Playing(20)), context(depth)),
                 Window(Draw, Playing(20))
             );
             assert_eq!(
-                table.lookup(0, OPEN, depth + 1, MAX_PLIES, None),
+                table.lookup(0, OPEN, context(depth + 1)),
                 Window(Loss(0), Win(0))
             );
             assert_eq!(
-                table.lookup(0, OPEN, depth - 1, MAX_PLIES, None),
+                table.lookup(0, OPEN, context(depth - 1)),
                 Window(Loss(0), Win(0))
             );
-            table.insert(0, hi, Lower, depth, MAX_PLIES, None);
-            assert_eq!(table.lookup(0, OPEN, depth, MAX_PLIES, None), Cutoff(hi));
+            table.insert(0, hi, Lower, context(depth));
+            assert_eq!(table.lookup(0, OPEN, context(depth)), Cutoff(hi));
         }
     }
 
     #[test]
     fn complementary_searches_recover_the_full_score() {
         use crate::player::{NegamaxMove, NegamaxPlayer};
-        use crate::posn::Posn;
 
         let mut posn = Posn::initial();
         let depth = 3;
@@ -377,9 +399,7 @@ mod tests {
         let NegamaxMove(_, score) = player.negamax(&mut posn, depth, OPEN) else {
             panic!("expected a completed search");
         };
-        player.ttable = Some(Box::new(TTable {
-            contents: vec![None; 1 << 14],
-        }));
+        player.ttable = Some(Box::new(TTable::with_capacity(1 << 14)));
 
         // First prove we can reach this score. Then prove we
         // cannot beat it. Neither window admits an exact result
@@ -393,64 +413,58 @@ mod tests {
             assert_eq!(bound, score);
         }
         let table = player.ttable.unwrap();
-        assert_eq!(
-            table.lookup(posn.hash, OPEN, depth, MAX_PLIES, None),
-            Cutoff(score)
-        );
+        assert_eq!(table.lookup(posn.hash, OPEN, context(depth)), Cutoff(score));
     }
 
     #[test]
     fn bounds_meet_without_inventing_a_draw() {
         let mut table = small_table();
-        table.insert(0, Draw, Upper, 3, MAX_PLIES, None);
-        table.insert(0, Playing(0), Lower, 3, MAX_PLIES, None);
+        table.insert(0, Draw, Upper, context(3));
+        table.insert(0, Playing(0), Lower, context(3));
         assert!(matches!(
-            table.lookup(0, OPEN, 3, MAX_PLIES, None),
+            table.lookup(0, OPEN, context(3)),
             Cutoff(Playing(0))
         ));
-        table.insert(0, Draw, Exact, 3, MAX_PLIES, None);
-        assert!(matches!(
-            table.lookup(0, OPEN, 3, MAX_PLIES, None),
-            Cutoff(Draw)
-        ));
-        table.insert(0, Win(5), Lower, 4, MAX_PLIES, None);
-        table.insert(0, Win(5), Upper, 4, MAX_PLIES, None);
-        assert_eq!(table.lookup(0, OPEN, 4, MAX_PLIES, None), Cutoff(Win(5)));
+        table.insert(0, Draw, Exact, context(3));
+        assert!(matches!(table.lookup(0, OPEN, context(3)), Cutoff(Draw)));
+        table.insert(0, Win(5), Lower, context(4));
+        table.insert(0, Win(5), Upper, context(4));
+        assert_eq!(table.lookup(0, OPEN, context(4)), Cutoff(Win(5)));
     }
 
     #[test]
     fn incompatible_bounds_start_over() {
         let mut table = small_table();
-        table.insert(0, Loss(6), Upper, 3, MAX_PLIES, None);
-        table.insert(0, Loss(7), Lower, 3, MAX_PLIES, None);
-        assert_eq!(
-            table.lookup(0, OPEN, 3, MAX_PLIES, None),
-            Window(Loss(7), Win(0))
-        );
-        table.insert(0, Loss(4), Upper, 3, MAX_PLIES, None);
-        assert_eq!(
-            table.lookup(0, OPEN, 3, MAX_PLIES, None),
-            Window(Loss(0), Loss(4))
-        );
+        table.insert(0, Loss(6), Upper, context(3));
+        table.insert(0, Loss(7), Lower, context(3));
+        assert_eq!(table.lookup(0, OPEN, context(3)), Window(Loss(7), Win(0)));
+        table.insert(0, Loss(4), Upper, context(3));
+        assert_eq!(table.lookup(0, OPEN, context(3)), Window(Loss(0), Loss(4)));
+        assert_eq!(table.conflicts(), 2);
     }
 
     #[test]
     fn bounds_from_different_clocks_do_not_meet() {
         let mut table = small_table();
-        table.insert(0, Playing(25), Lower, 3, 20, None);
-        assert_eq!(table.lookup(0, OPEN, 3, 2, None), Window(Loss(0), Win(0)));
+        let early = SearchContext {
+            plies_left: 20,
+            ..context(3)
+        };
+        let late = SearchContext {
+            plies_left: 2,
+            ..context(3)
+        };
+        table.insert(0, Playing(25), Lower, early);
+        assert_eq!(table.lookup(0, OPEN, late), Window(Loss(0), Win(0)));
         assert_eq!(table.guess(0), Some(Playing(25)));
-        table.insert(0, Playing(25), Upper, 3, 2, None);
-        assert_eq!(
-            table.lookup(0, OPEN, 3, 2, None),
-            Window(Loss(0), Playing(25))
-        );
+        table.insert(0, Playing(25), Upper, late);
+        assert_eq!(table.lookup(0, OPEN, late), Window(Loss(0), Playing(25)));
     }
 
     #[test]
     fn the_same_position_can_run_out_of_time() {
         use crate::player::{NegamaxPlayer, NegamaxValue};
-        use crate::posn::{GAME_LENGTH, Posn};
+        use crate::posn::GAME_LENGTH;
 
         let mut posn: Posn = "1 W\nk....\n..Q..\n.Q...\n.....\n.....\n....K\n"
             .parse()
@@ -474,32 +488,27 @@ mod tests {
     #[test]
     fn one_ply_mobility_depends_on_the_parent() {
         let mut table = small_table();
+        let posn = Posn::initial();
+        let parent = |n| SearchContext::new(&posn, 1, &Eval::default(), Some(n));
+        assert_eq!(
+            SearchContext::new(&posn, 2, &Eval::default(), Some(7)),
+            context(2)
+        );
+        assert_eq!(
+            SearchContext::new(&posn, 1, &Eval::ORIGINAL, Some(7)),
+            context(1)
+        );
         let value = Playing(10);
-        table.insert(0, value, Exact, 1, MAX_PLIES, Some(7));
+        table.insert(0, value, Exact, parent(7));
         assert_eq!(table.guess(0), Some(value));
-        assert_eq!(table.lookup(0, OPEN, 1, MAX_PLIES, Some(7)), Cutoff(value));
-        assert_eq!(
-            table.lookup(0, OPEN, 1, MAX_PLIES, Some(8)),
-            Window(Loss(0), Win(0))
-        );
-        assert_eq!(
-            table.lookup(0, OPEN, 1, MAX_PLIES, None),
-            Window(Loss(0), Win(0))
-        );
-        table.insert(0, value, Upper, 1, MAX_PLIES, Some(8));
-        assert_eq!(
-            table.lookup(0, OPEN, 1, MAX_PLIES, Some(8)),
-            Window(Loss(0), value)
-        );
-        table.insert(0, value, Lower, 1, MAX_PLIES, Some(9));
-        assert_eq!(
-            table.lookup(0, OPEN, 1, MAX_PLIES, Some(9)),
-            Window(value, Win(0))
-        );
-        table.insert(0, value, Exact, 2, MAX_PLIES, None);
-        assert_eq!(
-            table.lookup(0, OPEN, 1, MAX_PLIES, Some(8)),
-            Window(Loss(0), Win(0))
-        );
+        assert_eq!(table.lookup(0, OPEN, parent(7)), Cutoff(value));
+        assert_eq!(table.lookup(0, OPEN, parent(8)), Window(Loss(0), Win(0)));
+        assert_eq!(table.lookup(0, OPEN, context(1)), Window(Loss(0), Win(0)));
+        table.insert(0, value, Upper, parent(8));
+        assert_eq!(table.lookup(0, OPEN, parent(8)), Window(Loss(0), value));
+        table.insert(0, value, Lower, parent(9));
+        assert_eq!(table.lookup(0, OPEN, parent(9)), Window(value, Win(0)));
+        table.insert(0, value, Exact, context(2));
+        assert_eq!(table.lookup(0, OPEN, parent(8)), Window(Loss(0), Win(0)));
     }
 }

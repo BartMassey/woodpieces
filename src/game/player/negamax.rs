@@ -443,26 +443,16 @@ impl NegamaxPlayer {
             assert!(!top_level);
             return NegamaxValue(self.eval.evaluate(posn, score, mobility));
         };
-        let remaining = plies_left(posn);
-        // One ply above a leaf, the parent's move count is
-        // still part of the leaf's estimated mobility. Two
-        // plies up, both counts come from inside the search.
-        let parent_moves = if depth == 1 && self.eval.estimates_mobility() {
-            mobility.1.map(|n| n as u16)
-        } else {
-            None
-        };
+        let context = SearchContext::new(posn, depth, &self.eval, mobility.1);
         // The root must find a move, which the table does
         // not store. Elsewhere a hit may settle the search
         // or just narrow the window. Classify the result
         // below against the window we actually searched.
         let (alpha, beta) = match &self.ttable {
-            Some(table) if !top_level => {
-                match table.lookup(posn.hash, (alpha, beta), depth, remaining, parent_moves) {
-                    Probe::Cutoff(value) => return NegamaxValue(value),
-                    Probe::Window(a, b) => (a, b),
-                }
-            }
+            Some(table) if !top_level => match table.lookup(posn.hash, (alpha, beta), context) {
+                Probe::Cutoff(value) => return NegamaxValue(value),
+                Probe::Window(a, b) => (a, b),
+            },
             _ => (alpha, beta),
         };
         // Check ab if required.
@@ -515,7 +505,7 @@ impl NegamaxPlayer {
         let nmoves = moves.len();
         if nmoves == 0 {
             if let Some(ref mut ttable) = self.ttable {
-                ttable.insert(posn.hash, Loss(0), Exact, depth, remaining, parent_moves)
+                ttable.insert(posn.hash, Loss(0), Exact, context)
             };
             if top_level {
                 return NegamaxMove(None, Loss(0));
@@ -618,7 +608,7 @@ impl NegamaxPlayer {
             } else {
                 Exact
             };
-            ttable.insert(posn.hash, best_value, bound, depth, remaining, parent_moves)
+            ttable.insert(posn.hash, best_value, bound, context)
         };
         // Report.
         if top_level {
