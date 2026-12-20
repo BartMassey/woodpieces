@@ -163,6 +163,20 @@ const _: () = {
     assert!(size_of::<Undo>() == 0);
 };
 
+/// A quiet bitboard move already includes the moving rank
+/// as well as both squares. The ply fixes the side.
+pub(super) struct Killer(Move);
+
+impl Killer {
+    pub(super) fn new(_: &Board, m: &Move) -> Self {
+        Self(*m)
+    }
+
+    pub(super) fn matches(&self, _: &Board, m: &Move) -> bool {
+        self.0 == *m
+    }
+}
+
 impl Move {
     /// Where the moving piece starts.
     pub fn start(&self) -> Loc {

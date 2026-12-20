@@ -71,9 +71,12 @@ impl Player for IDPlayer {
         // Iterative-deepening.
         let mut depth = 1;
         let mut last_result = None;
+        let mut killers = Vec::new();
         loop {
             self.negamax_player.search_depth = depth;
-            let negamax_result = self.negamax_player.negamax(posn, depth, (Loss(0), Win(0)));
+            let negamax_result =
+                self.negamax_player
+                    .iteration(posn, depth, (Loss(0), Win(0)), &mut killers);
             let (m, v) = match negamax_result {
                 NegamaxMove(None, Loss(0)) => {
                     assert!(depth == 1);

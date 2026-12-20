@@ -59,6 +59,21 @@ pub struct Move {
     end: Loc,
 }
 
+/// The same coordinates in another position might move a
+/// different piece. Save the rank while the source is still
+/// occupied. The ply fixes the side.
+pub(super) struct Killer(Move, Rank);
+
+impl Killer {
+    pub(super) fn new(board: &Board, m: &Move) -> Self {
+        Self(m.clone(), board.square(m.start).rank().unwrap())
+    }
+
+    pub(super) fn matches(&self, board: &Board, m: &Move) -> bool {
+        self.0 == *m && board.square(m.start).rank() == Some(self.1)
+    }
+}
+
 impl Move {
     /// Make a move from its starting and ending coordinates.
     pub fn new(r: usize, c: usize, end_r: usize, end_c: usize) -> Move {
