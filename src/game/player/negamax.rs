@@ -438,12 +438,15 @@ impl NegamaxPlayer {
         } else if let Some(value) = self.table_value(posn) {
             return NegamaxValue(value);
         }
+        // Depth prune.
+        if depth == 0 {
+            assert!(!top_level);
+            return NegamaxValue(self.eval.evaluate(posn, score, mobility));
+        };
         // One ply above a leaf, the parent's move count is
         // still part of the leaf's estimated mobility. Two
         // plies up, both counts come from inside the search.
-        // Pass the parent count at depth zero too, since a
-        // leaf can hit a stored one-ply search.
-        let parent_moves = if depth <= 1 && self.eval.estimates_mobility() {
+        let parent_moves = if depth == 1 && self.eval.estimates_mobility() {
             mobility.1.map(|n| n as u16)
         } else {
             None
@@ -460,11 +463,6 @@ impl NegamaxPlayer {
                 }
             }
             _ => (alpha, beta),
-        };
-        // Depth prune.
-        if depth == 0 {
-            assert!(!top_level);
-            return NegamaxValue(self.eval.evaluate(posn, score, mobility));
         };
         // Check ab if required.
         if self.ab && self.check_ab {

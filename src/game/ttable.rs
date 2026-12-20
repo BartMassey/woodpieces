@@ -184,11 +184,10 @@ impl TTable {
         *slot = Some(entry);
     }
 
-    /// A sufficiently deep score can settle the caller's
-    /// question outright. Otherwise intersect the search
-    /// window with the bounds from this same depth. A bound
-    /// from another depth cannot be combined with the result
-    /// of the search we are about to do.
+    /// Only scores from the requested depth can cut off a
+    /// search or tighten its window. Even a deeper search
+    /// may have crossed a different horizon. Its result is
+    /// still useful for ordering moves via `guess()`.
     pub fn lookup(
         &self,
         hash: u64,
@@ -200,24 +199,20 @@ impl TTable {
         let Some(entry) = self.entry(hash) else {
             return Window(alpha, beta);
         };
-        if entry.depth < depth || (entry.depth == 1 && entry.parent_moves != parent_moves) {
+        if entry.depth != depth || entry.parent_moves != parent_moves {
             return Window(alpha, beta);
         }
         if let Some(lo) = entry.lower {
             if entry.upper == Some(lo) || lo >= beta {
                 return Cutoff(lo);
             }
-            if entry.depth == depth {
-                alpha = alpha.max(lo);
-            }
+            alpha = alpha.max(lo);
         }
         if let Some(hi) = entry.upper {
             if hi <= alpha {
                 return Cutoff(hi);
             }
-            if entry.depth == depth {
-                beta = beta.min(hi);
-            }
+            beta = beta.min(hi);
         }
         Window(alpha, beta)
     }
@@ -258,14 +253,14 @@ mod tests {
         let hash = 17;
         let value = Playing(0);
         table.insert(hash, value, Exact, 9, None);
-        // An exact value settles any window at this depth
-        // or shallower. Neither a shallower search nor a
+        // An exact value settles any window at this depth.
+        // Neither a shallower search nor a
         // single bound at the same depth replaces it.
         table.insert(hash, Playing(50), Exact, 8, None);
         table.insert(hash, Playing(100), Lower, 9, None);
         assert_eq!(table.lookup(hash, OPEN, 9, None), Cutoff(value));
         assert_eq!(
-            table.lookup(hash, (Playing(5), Win(0)), 8, None),
+            table.lookup(hash, (Playing(5), Win(0)), 9, None),
             Cutoff(value)
         );
         assert_eq!(table.lookup(hash, OPEN, 10, None), Window(Loss(0), Win(0)));
@@ -279,6 +274,30 @@ mod tests {
         table.insert(other, Win(1), Exact, 0, None);
         assert_eq!(table.guess(other), Some(Win(1)));
         assert!(table.guess(hash).is_none());
+    }
+
+    #[test]
+    fn other_depths_only_supply_guesses() {
+        for value in [Playing(25), Draw, Win(3), Loss(2)] {
+            for bound in [Exact, Lower, Upper] {
+                let mut table = small_table();
+                table.insert(0, value, bound, 4, None);
+                let window = match bound {
+                    Exact => OPEN,
+                    Lower => (Loss(0), value),
+                    Upper => (value, Win(0)),
+                };
+                assert_eq!(table.lookup(0, window, 4, None), Cutoff(value));
+                for depth in [0, 3, 5] {
+                    assert_eq!(
+                        table.lookup(0, window, depth, None),
+                        Window(window.0, window.1)
+                    );
+                    assert_eq!(table.lookup(0, OPEN, depth, None), Window(Loss(0), Win(0)));
+                }
+                assert_eq!(table.guess(0), Some(value));
+            }
+        }
     }
 
     #[test]
@@ -374,19 +393,14 @@ mod tests {
         let value = Playing(10);
         table.insert(0, value, Exact, 1, Some(7));
         assert_eq!(table.guess(0), Some(value));
-        for depth in [0, 1] {
-            assert_eq!(table.lookup(0, OPEN, depth, Some(7)), Cutoff(value));
-            assert_eq!(
-                table.lookup(0, OPEN, depth, Some(8)),
-                Window(Loss(0), Win(0))
-            );
-            assert_eq!(table.lookup(0, OPEN, depth, None), Window(Loss(0), Win(0)));
-        }
+        assert_eq!(table.lookup(0, OPEN, 1, Some(7)), Cutoff(value));
+        assert_eq!(table.lookup(0, OPEN, 1, Some(8)), Window(Loss(0), Win(0)));
+        assert_eq!(table.lookup(0, OPEN, 1, None), Window(Loss(0), Win(0)));
         table.insert(0, value, Upper, 1, Some(8));
         assert_eq!(table.lookup(0, OPEN, 1, Some(8)), Window(Loss(0), value));
         table.insert(0, value, Lower, 1, Some(9));
         assert_eq!(table.lookup(0, OPEN, 1, Some(9)), Window(value, Win(0)));
         table.insert(0, value, Exact, 2, None);
-        assert_eq!(table.lookup(0, OPEN, 1, Some(8)), Cutoff(value));
+        assert_eq!(table.lookup(0, OPEN, 1, Some(8)), Window(Loss(0), Win(0)));
     }
 }
