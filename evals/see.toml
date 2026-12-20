@@ -1,0 +1,20 @@
+# mob-1 with static exchange evaluation and up to two
+# extra plies of full-width search.
+[pieces]
+pawn = 1.0
+knight = 2.41
+bishop = 2.75
+rook = 2.78
+queen = 6.26
+
+[pawns]
+advanced = 1.0
+
+[mobility]
+moves = 0.1
+
+[position]
+see = 0.5
+
+[search]
+see_plies = 2

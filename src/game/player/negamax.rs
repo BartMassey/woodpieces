@@ -348,9 +348,13 @@ impl NegamaxPlayer {
         window: (PosnValue, PosnValue),
         killers: &mut Vec<Killers>,
     ) -> NegamaxResult {
-        killers.resize_with(depth.min(2 * GAME_LENGTH), Killers::default);
+        let extra = self.eval.see_plies.min(2 * GAME_LENGTH);
+        killers.resize_with(
+            depth.saturating_add(extra).min(2 * GAME_LENGTH),
+            Killers::default,
+        );
         let score = self.eval.material(&posn.board, posn.on_move);
-        self.search(posn, depth, window, score, (None, None), killers)
+        self.search(posn, (depth, extra), window, score, (None, None), killers)
     }
 
     /// The search behind `negamax()`. `score` is the
@@ -363,7 +367,7 @@ impl NegamaxPlayer {
     fn search(
         &mut self,
         posn: &mut Posn,
-        depth: usize,
+        (depth, extra): (usize, usize),
         (alpha, beta): (PosnValue, PosnValue),
         score: f32,
         mobility: (Option<usize>, Option<usize>),
@@ -409,18 +413,18 @@ impl NegamaxPlayer {
         {
             return NegamaxValue(value);
         };
-        // Depth prune.
+        // At the horizon, either score the leaf or spend
+        // one extra ply on ALL replies. In particular, a
+        // threatened piece may need to move or be defended.
+        // There is no option to pass in the extended search.
         if depth == 0 {
             assert!(!top_level);
-            return NegamaxValue(Playing(self.eval.evaluate(
-                &posn.board,
-                posn.on_move,
-                score,
-                mobility,
-            )));
-        };
+            if let Some(value) = self.eval.horizon(posn, score, mobility, extra) {
+                return NegamaxValue(value);
+            }
+        }
         // Check ab if required.
-        if self.ab && self.check_ab {
+        if depth > 0 && self.ab && self.check_ab {
             let mut player = NegamaxPlayer {
                 search_depth: self.search_depth,
                 ab: true,
@@ -484,11 +488,16 @@ impl NegamaxPlayer {
         }
         let mut picker = MovePicker::new(posn, &self.eval, moves, depth);
         let (here, below) = killers.split_first_mut().unwrap();
+        let child_depth = if depth == 0 {
+            (0, extra - 1)
+        } else {
+            (depth - 1, extra)
+        };
         // Late move pruning: past the limit, non-captures are
         // skipped, except while every move searched loses,
         // since then a skipped move might be the one that
         // saves the king.
-        let late_limit = if self.ab && !top_level {
+        let late_limit = if self.ab && !top_level && depth > 0 {
             self.eval.late_move_limit(depth)
         } else {
             None
@@ -527,8 +536,14 @@ impl NegamaxPlayer {
                     let floor = max(move_alpha, best_value);
                     let window = (move_beta.negate(), floor.negate());
                     let child_mobility = (mobility.1, Some(nmoves));
-                    let v_opp =
-                        self.search(posn, depth - 1, window, child_score, child_mobility, below);
+                    let v_opp = self.search(
+                        posn,
+                        child_depth,
+                        window,
+                        child_score,
+                        child_mobility,
+                        below,
+                    );
                     match v_opp {
                         NegamaxValue(v) => v.negate(),
                         NegamaxTimeout => {
@@ -560,7 +575,11 @@ impl NegamaxPlayer {
         // searched to an exact value was cut off below the
         // best value found, or below alpha, so a value
         // outside the window is a bound.
-        if let Some(ref mut ttable) = self.ttable {
+        // Depth-zero extensions can have different remaining
+        // budgets. Do not cache them as interchangeable.
+        if depth > 0
+            && let Some(ref mut ttable) = self.ttable
+        {
             let bound = if best_value <= alpha {
                 Upper
             } else if best_value >= beta {
@@ -761,6 +780,41 @@ mod tests {
     }
 
     #[test]
+    fn exchange_extensions() {
+        let mut eval = Eval::ORIGINAL;
+        eval.see = 0.5;
+        let search = |text: &str, eval: Eval, ab| {
+            let mut posn: Posn = text.parse().unwrap();
+            let mut player = NegamaxPlayer::new(1, ab, posn.on_move, None).with_eval(eval);
+            let NegamaxValue(v) = player.negamax(&mut posn, 0, (Loss(0), Win(0))) else {
+                panic!("expected a horizon score");
+            };
+            assert!(posn == text.parse().unwrap());
+            (v, player.nodes_searched)
+        };
+        // White has no capture but can save the rook from
+        // the pawn by making a quiet move.
+        let threatened = "1 W\n...k.\n.....\n.p...\n..R..\n.....\nK....\n";
+        assert_eq!(search(threatened, eval, true), (Playing(1.0), 1));
+        eval.see_plies = 1;
+        let (v, n) = search(threatened, eval, true);
+        assert!(n > 1 && v > Playing(1.0));
+        assert_eq!(search(threatened, eval, false).0, v);
+        // No exchange, no extension.
+        assert_eq!(
+            search(&Posn::initial().to_string(), eval, true),
+            (Playing(0.0), 1)
+        );
+        // Both kings are attacked on Black's last turn.
+        let win = "40 B\n.....\n.....\n.....\n.....\n.k...\nK....\n";
+        assert_eq!(search(win, eval, true), (Win(1), 1));
+        assert_eq!(
+            search(&threatened.replace("1 W", "40 B"), eval, true),
+            (Draw, 1)
+        );
+    }
+
+    #[test]
     fn move_40_rule() {
         let mut posn = Posn::initial();
         assert_eq!(plies_left(&posn), 2 * GAME_LENGTH);
@@ -800,6 +854,19 @@ mod tests {
             NegamaxPlayer::new(1, true, color, None).with_tablebase(Some(tablebase.clone()))
         };
         let mut players = [player(White), player(Black)];
+        // A horizon extension can reach a table by capture.
+        // Rxc4 reaches a win eighteen more plies away, well
+        // beyond the single extra ply we are allowing.
+        let mut capture: Posn = "1 W\n....k\n.....\n..n..\n.....\n..R..\nK....\n"
+            .parse()
+            .unwrap();
+        let mut extended = player(White);
+        extended.eval.see_plies = 1;
+        assert!(matches!(
+            extended.negamax(&mut capture, 0, (Loss(0), Win(0))),
+            NegamaxValue(Win(19))
+        ));
+
         // Both the rook on e2 and the king on b3 can capture
         // the black king. A row-by-row scan finds the rook
         // first, but b3-c2 comes first alphabetically.

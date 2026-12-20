@@ -92,9 +92,11 @@ impl Player for IDPlayer {
                     // Even the first iteration can time out.
                     // Finish a single ply without a timer so
                     // we always have a legal move to return.
+                    let mut eval = self.negamax_player.eval;
+                    eval.see_plies = 0;
                     return NegamaxPlayer::new(1, true, posn.on_move, None)
                         .with_tablebase(self.negamax_player.tablebase.clone())
-                        .with_eval(self.negamax_player.eval)
+                        .with_eval(eval)
                         .select_move(posn);
                 }
             };

@@ -353,16 +353,26 @@ impl Board {
         }
     }
 
-    /// Generate legal moves, looking up a captured rank only
-    /// when the target actually holds an opposing piece.
-    pub fn movegen(&self, side: Color) -> Vec<Move> {
-        let mut moves = Vec::with_capacity(16);
+    /// Visit legal moves, optionally emitting only captures
+    /// and promotions. Report whether *any* legal move exists
+    /// so that a quiet position is distinct from a loss.
+    fn visit_moves(&self, side: Color, tactical_only: bool, mut visit: impl FnMut(Move)) -> bool {
+        let mut any = false;
         let theirs = self.colors[side.opponent() as usize];
-        self.destinations(side, Scan::Moves, |moving, from, targets| {
+        self.destinations(side, Scan::Moves, |moving, from, mut targets| {
+            any |= targets != 0;
+            if tactical_only {
+                // A pawn's destinations are all on one row.
+                let promotes =
+                    moving == Pawn && from / NCOLS == if side == White { NROWS - 2 } else { 1 };
+                if !promotes {
+                    targets &= theirs;
+                }
+            }
             for to in squares(targets) {
                 let target = 1 << to;
                 let captured = (theirs & target != 0).then(|| self.rank_at(target));
-                moves.push(Move {
+                visit(Move {
                     from: from as u8,
                     to: to as u8,
                     moving,
@@ -370,7 +380,20 @@ impl Board {
                 });
             }
         });
+        any
+    }
+
+    /// Generate all legal moves.
+    pub fn movegen(&self, side: Color) -> Vec<Move> {
+        let mut moves = Vec::with_capacity(16);
+        self.visit_moves(side, false, |m| moves.push(m));
         moves
+    }
+
+    /// Visit captures and promotions without building a list.
+    /// Return whether even a quiet move is possible.
+    pub(super) fn visit_tactical(&self, side: Color, visit: impl FnMut(Move)) -> bool {
+        self.visit_moves(side, true, visit)
     }
 
     /// Exact mobility needs no move list or capture lookups.
@@ -387,6 +410,29 @@ impl Board {
         let mut attacked = 0;
         self.destinations(side, Scan::Attacks, |_, _, targets| attacked |= targets);
         attacked
+    }
+
+    /// Recaptures on an occupied enemy square. Looking out
+    /// from the target finds newly uncovered sliders on
+    /// each step of a static exchange. Reverse the pawn
+    /// direction too. The bishop's extra step cannot capture.
+    pub(super) fn recaptures(&self, side: Color, at: Loc) -> impl Iterator<Item = Move> + '_ {
+        let target = bit(at);
+        let to = target.trailing_zeros() as usize;
+        let g = &GEOMETRY[to];
+        let ray = |axis| clip(axis, self.occupied(), target - 1);
+        let ranks = |r: Rank| self.ranks[r as usize];
+        let attackers = (g.king & ranks(King))
+            | (g.knight & ranks(Knight))
+            | (g.capture[side.opponent() as usize] & ranks(Pawn))
+            | ((ray(g.horizontal) | ray(g.vertical)) & (ranks(Rook) | ranks(Queen)))
+            | ((ray(g.rising) | ray(g.falling)) & (ranks(Bishop) | ranks(Queen)));
+        squares(attackers & self.colors[side as usize]).map(move |from| Move {
+            from: from as u8,
+            to: to as u8,
+            moving: self.rank_at(1 << from),
+            captured: Some(self.rank_at(target)),
+        })
     }
 
     /// Opposing non-kings we can capture that have no defender.

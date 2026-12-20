@@ -57,6 +57,11 @@ The optional weights under `[position]` default to zero.
   it attacks that has no defender. The engine checks this
   at search leaves. A loose piece (undefended and
   unattacked) earns no bonus.
+* `see` weights the difference between the two sides' best
+  gains from static exchange evaluation (SEE). For each
+  capture or promotion, follow recaptures on that square
+  with the least valuable attacker first. Each side can
+  decline a losing exchange.
 
 The files `evals/center.toml`, `evals/hanging.toml` and
 `evals/center-hanging.toml` add these bonuses separately
@@ -64,6 +69,20 @@ and together to `evals/mob-1.toml`. To try both, run
 
     cargo run --release --bin woodpieces -- \
         --analyze ab:6 --eval evals/center-hanging.toml
+
+## Experimental Search Extensions
+
+Under `[search]`, `see_plies` allows up to that many extra
+plies when either side has a profitable exchange (default
+zero). Each extension searches all moves, including quiet
+defenses. Search checks the endgame tables before SEE.
+
+`evals/see.toml` uses `mob-1` with `see = 0.5` and
+`see_plies = 2`. Set `see_plies = 0` to try SEE alone.
+Large limits can exhaust the clock on the first iteration.
+
+    cargo run --release --bin woodpieces -- \
+        --analyze ab:4 --eval evals/see.toml
 
 ## Endgame Tables
 

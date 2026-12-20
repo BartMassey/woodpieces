@@ -185,6 +185,8 @@ impl Eq for PosnValue {}
 ///
 /// Under `[position]`, `center` gives the bonus for a non-king
 /// piece on b3, c3, d3, b4, c4 or d4 (default 0).
+/// `see` weights the difference between the two sides'
+/// best static exchange gains (default 0).
 /// `hanging` gives the fraction of the most valuable attacked,
 /// undefended enemy piece to credit at a leaf (default 0).
 ///
@@ -192,7 +194,9 @@ impl Eq for PosnValue {}
 /// go with the weights, so that each side of a self-play
 /// match can have its own. `deterministic` disables shuffling
 /// and breaks ties algebraically for repeatable fixed-depth
-/// searches (default false). `late_moves` turns on late move
+/// searches (default false). `see_plies` allows that many
+/// extra plies of full-width search where either side can
+/// gain material (default 0). `late_moves` turns on late move
 /// pruning near the leaves (default 0, off), and
 /// `late_depth` says how near (default 2): see
 /// `late_move_limit()`.
@@ -213,6 +217,8 @@ pub struct Eval {
     center: f32,
     /// Fraction of the best hanging capture's material value.
     hanging: f32,
+    /// Weight of the static exchange advantage.
+    pub see: f32,
     /// Value of each legal move of the side on move beyond
     /// its opponent's.
     mobility: f32,
@@ -221,6 +227,8 @@ pub struct Eval {
     exact_mobility: bool,
     /// Order tied moves algebraically and disable shuffling.
     pub deterministic: bool,
+    /// Extra plies to resolve profitable exchanges.
+    pub see_plies: usize,
     /// Late move pruning: non-captures searched per ply of
     /// remaining depth before the rest are skipped, or 0
     /// for none.
@@ -251,6 +259,7 @@ struct EvalFile {
 struct PositionValues {
     center: f32,
     hanging: f32,
+    see: f32,
 }
 
 /// The search settings in an evaluation weights file.
@@ -258,6 +267,7 @@ struct PositionValues {
 #[serde(deny_unknown_fields, default)]
 struct SearchSettings {
     deterministic: bool,
+    see_plies: usize,
     late_moves: usize,
     late_depth: usize,
 }
@@ -266,6 +276,7 @@ impl Default for SearchSettings {
     fn default() -> Self {
         SearchSettings {
             deterministic: Eval::DEFAULT.deterministic,
+            see_plies: Eval::DEFAULT.see_plies,
             late_moves: Eval::DEFAULT.late_moves,
             late_depth: Eval::DEFAULT.late_depth,
         }
@@ -348,9 +359,11 @@ impl FromStr for Eval {
             advanced_pawn: pawns.advanced,
             center: position.center,
             hanging: position.hanging,
+            see: position.see,
             mobility: mobility.moves,
             exact_mobility: mobility.exact,
             deterministic: search.deterministic,
+            see_plies: search.see_plies,
             late_moves: search.late_moves,
             late_depth: search.late_depth,
         })
@@ -365,9 +378,11 @@ impl Eval {
         advanced_pawn: 0.0,
         center: 0.0,
         hanging: 0.0,
+        see: 0.0,
         mobility: 0.0,
         exact_mobility: false,
         deterministic: false,
+        see_plies: 0,
         late_moves: 0,
         late_depth: 2,
     };
@@ -455,6 +470,95 @@ impl Eval {
             }
         }
         value
+    }
+
+    /// Material gained by this move after exchanges on its
+    /// destination. At each step try the least valuable
+    /// recapturer, and let that side decline a losing trade.
+    /// Each recapture removes a piece, so the line is finite.
+    /// Infinity means a king capture, never a material score.
+    fn exchange_gain(&self, board: &Board, side: Color, m: &Move) -> f32 {
+        let (source, dest) = board.move_squares(m, side);
+        let mut gain = match dest {
+            Empty => 0.0,
+            Full(p) if p.rank == King => return f32::INFINITY,
+            Full(p) => self.piece_value(p),
+        };
+        let landed = m.destination(source);
+        if landed != source {
+            gain += self.piece_values[Queen as usize] - self.piece_values[Pawn as usize];
+        }
+
+        let mut next = board.clone();
+        next.set_square(m.start(), Empty);
+        next.set_square(m.end(), landed);
+        let other = side.opponent();
+        let cost = |reply: &Move| {
+            let Full(p) = next.move_squares(reply, other).0 else {
+                unreachable!()
+            };
+            if p.rank == King {
+                f32::INFINITY
+            } else {
+                self.piece_value(p)
+            }
+        };
+        let reply = next
+            .recaptures(other, m.end())
+            .min_by(|a, b| cost(a).total_cmp(&cost(b)));
+        if let Some(reply) = reply {
+            gain -= self.exchange_gain(&next, other, &reply).max(0.0);
+        }
+        gain
+    }
+
+    /// Try each initial capture or promotion. Only the
+    /// subsequent exchanges are restricted to one square.
+    /// None means no legal move, zero means no gain.
+    fn best_exchange(&self, board: &Board, side: Color) -> Option<f32> {
+        let mut best = 0.0_f32;
+        let any = board.visit_tactical(side, |m| {
+            best = best.max(self.exchange_gain(board, side, &m));
+        });
+        any.then_some(best)
+    }
+
+    /// Return the horizon value, or None to search all
+    /// replies. A profitable exchange for either side is a
+    /// reason to continue, even if the two gains cancel.
+    pub(super) fn horizon(
+        &self,
+        posn: &Posn,
+        material: f32,
+        estimates: (Option<usize>, Option<usize>),
+        extra: usize,
+    ) -> Option<PosnValue> {
+        let board = &posn.board;
+        let side = posn.on_move;
+        let score = || self.evaluate(board, side, material, estimates);
+        if self.see == 0.0 && self.see_plies == 0 {
+            return Some(Playing(score()));
+        }
+        let Some(own) = self.best_exchange(board, side) else {
+            return Some(Loss(0));
+        };
+        if own.is_infinite() {
+            return Some(Win(1));
+        }
+        if side == Black && posn.move_num >= GAME_LENGTH {
+            return Some(Draw);
+        }
+        if extra > 0 && own > 0.0 {
+            return None;
+        }
+        let theirs = self.best_exchange(board, side.opponent()).unwrap_or(0.0);
+        if extra > 0 && theirs > 0.0 {
+            return None;
+        }
+        // A threat against our king warrants search, but
+        // has no material value at the extension limit.
+        let theirs = if theirs.is_infinite() { 0.0 } else { theirs };
+        Some(Playing(score() + self.see * (own - theirs)))
     }
 
     /// Score a leaf for the side on move. Add mobility and
@@ -631,6 +735,50 @@ fn hanging_requires_attack_and_no_defense() {
     assert_eq!(bonus(".....\n...k.\n..q..\n.....\n..R..\nK....\n"), 0.0);
     // An attack on the king is for search to resolve.
     assert_eq!(bonus("..k..\n.....\n.....\n.....\n..R..\nK....\n"), 0.0);
+}
+
+#[test]
+fn static_exchanges() {
+    let eval = Eval::ORIGINAL;
+    let gain = |rows: &str, name: &str| {
+        let posn: Posn = format!("1 W\n{rows}").parse().unwrap();
+        let m = posn.parse_move(name).unwrap();
+        eval.exchange_gain(&posn.board, White, &m)
+    };
+    // Rook takes pawn, pawn takes rook. With another rook
+    // behind the first, the newly opened file wins a pawn back.
+    assert_eq!(
+        gain("....k\n...p.\n..p..\n..R..\n.....\nK....\n", "c3-c4"),
+        -3.0
+    );
+    assert_eq!(
+        gain("....k\n...p.\n..p..\n..R..\n.....\nK.R..\n", "c3-c4"),
+        -2.0
+    );
+    // Black recaptures with the pawn before the queen.
+    assert_eq!(
+        gain("....k\n.q.p.\n..p..\n.PR..\n.....\nK....\n", "c3-c4"),
+        -3.0
+    );
+    // A bishop's orthogonal step cannot recapture.
+    assert_eq!(
+        gain("....k\n..b..\n..p..\n..R..\n.....\nK....\n", "c3-c4"),
+        1.0
+    );
+    // Quiet and capturing promotions, including a newly
+    // promoted queen lost immediately to a rook.
+    assert_eq!(
+        gain("k..n.\n....P\n.....\n.....\n.....\nK....\n", "e5-e6"),
+        5.0
+    );
+    assert_eq!(
+        gain("k..n.\n....P\n.....\n.....\n.....\nK....\n", "e5-d6"),
+        6.5
+    );
+    assert_eq!(
+        gain("k.r..\n....P\n.....\n.....\n.....\nK....\n", "e5-e6"),
+        -1.0
+    );
 }
 
 #[test]
