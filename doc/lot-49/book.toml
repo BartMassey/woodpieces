@@ -1,0 +1,12 @@
+[book]
+title = "Lot 49"
+authors = ["OpenAI Codex"]
+description = "A pocket guide to MiniChess openings, edited by Bart Massey."
+language = "en"
+
+[build]
+build-dir = "../../target/lot-49"
+
+[output.html]
+additional-css = ["lot-49.css"]
+no-section-label = true

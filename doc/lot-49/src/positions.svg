@@ -1,0 +1,1203 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     xmlns:xlink="http://www.w3.org/1999/xlink"
+     viewBox="0 0 244 284" width="244" height="284">
+  <title>Lot 49 · MiniChess positions</title>
+  <style>
+    text { font: bold 12px sans-serif; fill: #34504e; text-anchor: middle }
+    .white { fill: #fffdf5; color: #17282c }
+    .black { fill: #17282c; color: #fff9e9 }
+    .men { stroke: #17282c; stroke-width: 1.65; stroke-linejoin: round; stroke-linecap: round }
+    .detail { stroke: currentColor; fill: none; stroke-width: 1.5 }
+  </style>
+  <defs>
+    <!-- Each piece occupies a 40 by 40 square. -->
+    <g id="P">
+      <path d="M10 34 Q9 29 16 24 L17 20 Q13 18 13 13
+        A7 7 0 1 1 27 13 Q27 18 23 20 L24 24 Q31 29 30 34Z"/>
+      <path class="detail" d="M16 20 H24 M14 30 H26"/>
+    </g>
+    <g id="R">
+      <path d="M8 34 V30 L12 27 L13 15 L9 12 V6 H14 V10
+        H18 V6 H22 V10 H26 V6 H31 V12 L27 15 L28 27 L32 30 V34Z"/>
+      <path class="detail" d="M13 15 H27 M13 27 H27 M10 30 H30"/>
+    </g>
+    <g id="N">
+      <path d="M8 34 Q9 27 18 21 L21 15 L14 20 L9 23 L5 19
+        L13 9 L15 4 L19 7 L23 4 L23 8 Q35 11 32 30 V34Z"/>
+      <path class="detail" d="M10 30 H30 M23 12 Q29 16 28 26"/>
+      <circle cx="15.4" cy="12.4" r="1.35" fill="currentColor" stroke="none"/>
+      <path class="detail" d="M9 18 l1 -1"/>
+    </g>
+    <g id="B">
+      <path d="M7 34 Q7 31 14 28 L14 25 Q5 17 20 6
+        Q35 17 26 25 L26 28 Q33 31 33 34Z"/>
+      <circle cx="20" cy="5.8" r="2.6"/>
+      <path class="detail" d="M25 12 L19 19 M14 24 H26 M14 28 H26"/>
+    </g>
+    <g id="Q">
+      <path d="M7 34 L8 30 L12 26 L6 11 L15 20 L13 8
+        L19 18 L20 6 L21 18 L27 8 L25 20 L34 11 L28 26
+        L32 30 L33 34Z"/>
+      <circle cx="6" cy="11" r="2"/>
+      <circle cx="13" cy="8" r="2"/>
+      <circle cx="20" cy="6" r="2"/>
+      <circle cx="27" cy="8" r="2"/>
+      <circle cx="34" cy="11" r="2"/>
+      <path class="detail" d="M12 26 Q20 23 28 26 M10 30 Q20 27 30 30"/>
+    </g>
+    <g id="K">
+      <path d="M20 3 V13 M16 6.5 H24" stroke-width="2.9"/>
+      <path d="M8 34 V30 L11 26 C0 13 12 9 17 14
+        Q20 5 23 14 C28 9 40 13 29 26 L32 30 V34Z"/>
+      <path class="detail" d="M11 26 Q20 22 29 26 M10 30 Q20 26 30 30 M17 14 Q20 17 20 21 Q20 17 23 14"/>
+    </g>
+    <pattern id="cells" width="80" height="80" patternUnits="userSpaceOnUse">
+      <rect width="80" height="80" fill="#f8efd9"/>
+      <path d="M40 0h40v40H40z M0 40h40v40H0z" fill="#89aaa0"/>
+    </pattern>
+    <g id="board">
+      <rect width="244" height="284" rx="5" fill="#fdf8ed"/>
+      <g transform="translate(22 22)">
+        <rect width="200" height="240" fill="url(#cells)" stroke="#233f40" stroke-width="1.5"/>
+        <text x="20 60 100 140 180" y="-6">abcde</text>
+        <text x="20 60 100 140 180" y="254">abcde</text>
+        <text x="-11" y="24">6</text><text x="211" y="24">6</text>
+        <text x="-11" y="64">5</text><text x="211" y="64">5</text>
+        <text x="-11" y="104">4</text><text x="211" y="104">4</text>
+        <text x="-11" y="144">3</text><text x="211" y="144">3</text>
+        <text x="-11" y="184">2</text><text x="211" y="184">2</text>
+        <text x="-11" y="224">1</text><text x="211" y="224">1</text>
+      </g>
+    </g>
+    <rect id="mark" width="40" height="40" fill="#efb655" opacity=".82"/>
+  </defs>
+
+  <!-- Starting position -->
+  <view id="start" viewBox="0 0 244 284"/>
+  <g transform="translate(0 0)">
+    <use xlink:href="#board"/>
+    <g class="men" transform="translate(22 22)">
+      <g class="black">
+        <use xlink:href="#K" x="0" y="0"/>
+        <use xlink:href="#Q" x="40" y="0"/>
+        <use xlink:href="#B" x="80" y="0"/>
+        <use xlink:href="#N" x="120" y="0"/>
+        <use xlink:href="#R" x="160" y="0"/>
+        <use xlink:href="#P" x="0" y="40"/>
+        <use xlink:href="#P" x="40" y="40"/>
+        <use xlink:href="#P" x="80" y="40"/>
+        <use xlink:href="#P" x="120" y="40"/>
+        <use xlink:href="#P" x="160" y="40"/>
+      </g>
+      <g class="white">
+        <use xlink:href="#P" x="0" y="160"/>
+        <use xlink:href="#P" x="40" y="160"/>
+        <use xlink:href="#P" x="80" y="160"/>
+        <use xlink:href="#P" x="120" y="160"/>
+        <use xlink:href="#P" x="160" y="160"/>
+        <use xlink:href="#R" x="0" y="200"/>
+        <use xlink:href="#N" x="40" y="200"/>
+        <use xlink:href="#B" x="80" y="200"/>
+        <use xlink:href="#Q" x="120" y="200"/>
+        <use xlink:href="#K" x="160" y="200"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- b2-b3 c5-c4 -->
+  <view id="eris" viewBox="0 284 244 284"/>
+  <g transform="translate(0 284)">
+    <use xlink:href="#board"/>
+    <g class="men" transform="translate(22 22)">
+      <g stroke="none">
+        <use xlink:href="#mark" x="40" y="120"/>
+        <use xlink:href="#mark" x="80" y="80"/>
+      </g>
+      <g class="black">
+        <use xlink:href="#K" x="0" y="0"/>
+        <use xlink:href="#Q" x="40" y="0"/>
+        <use xlink:href="#B" x="80" y="0"/>
+        <use xlink:href="#N" x="120" y="0"/>
+        <use xlink:href="#R" x="160" y="0"/>
+        <use xlink:href="#P" x="0" y="40"/>
+        <use xlink:href="#P" x="40" y="40"/>
+        <use xlink:href="#P" x="120" y="40"/>
+        <use xlink:href="#P" x="160" y="40"/>
+        <use xlink:href="#P" x="80" y="80"/>
+      </g>
+      <g class="white">
+        <use xlink:href="#P" x="40" y="120"/>
+        <use xlink:href="#P" x="0" y="160"/>
+        <use xlink:href="#P" x="80" y="160"/>
+        <use xlink:href="#P" x="120" y="160"/>
+        <use xlink:href="#P" x="160" y="160"/>
+        <use xlink:href="#R" x="0" y="200"/>
+        <use xlink:href="#N" x="40" y="200"/>
+        <use xlink:href="#B" x="80" y="200"/>
+        <use xlink:href="#Q" x="120" y="200"/>
+        <use xlink:href="#K" x="160" y="200"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- c2-c3 d5-d4 -->
+  <view id="horn" viewBox="0 568 244 284"/>
+  <g transform="translate(0 568)">
+    <use xlink:href="#board"/>
+    <g class="men" transform="translate(22 22)">
+      <g stroke="none">
+        <use xlink:href="#mark" x="80" y="120"/>
+        <use xlink:href="#mark" x="120" y="80"/>
+      </g>
+      <g class="black">
+        <use xlink:href="#K" x="0" y="0"/>
+        <use xlink:href="#Q" x="40" y="0"/>
+        <use xlink:href="#B" x="80" y="0"/>
+        <use xlink:href="#N" x="120" y="0"/>
+        <use xlink:href="#R" x="160" y="0"/>
+        <use xlink:href="#P" x="0" y="40"/>
+        <use xlink:href="#P" x="40" y="40"/>
+        <use xlink:href="#P" x="80" y="40"/>
+        <use xlink:href="#P" x="160" y="40"/>
+        <use xlink:href="#P" x="120" y="80"/>
+      </g>
+      <g class="white">
+        <use xlink:href="#P" x="80" y="120"/>
+        <use xlink:href="#P" x="0" y="160"/>
+        <use xlink:href="#P" x="40" y="160"/>
+        <use xlink:href="#P" x="120" y="160"/>
+        <use xlink:href="#P" x="160" y="160"/>
+        <use xlink:href="#R" x="0" y="200"/>
+        <use xlink:href="#N" x="40" y="200"/>
+        <use xlink:href="#B" x="80" y="200"/>
+        <use xlink:href="#Q" x="120" y="200"/>
+        <use xlink:href="#K" x="160" y="200"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- b2-b3 c5-c4 c2-c3 d5-d4 -->
+  <view id="center" viewBox="0 852 244 284"/>
+  <g transform="translate(0 852)">
+    <use xlink:href="#board"/>
+    <g class="men" transform="translate(22 22)">
+      <g class="black">
+        <use xlink:href="#K" x="0" y="0"/>
+        <use xlink:href="#Q" x="40" y="0"/>
+        <use xlink:href="#B" x="80" y="0"/>
+        <use xlink:href="#N" x="120" y="0"/>
+        <use xlink:href="#R" x="160" y="0"/>
+        <use xlink:href="#P" x="0" y="40"/>
+        <use xlink:href="#P" x="40" y="40"/>
+        <use xlink:href="#P" x="160" y="40"/>
+        <use xlink:href="#P" x="80" y="80"/>
+        <use xlink:href="#P" x="120" y="80"/>
+      </g>
+      <g class="white">
+        <use xlink:href="#P" x="40" y="120"/>
+        <use xlink:href="#P" x="80" y="120"/>
+        <use xlink:href="#P" x="0" y="160"/>
+        <use xlink:href="#P" x="120" y="160"/>
+        <use xlink:href="#P" x="160" y="160"/>
+        <use xlink:href="#R" x="0" y="200"/>
+        <use xlink:href="#N" x="40" y="200"/>
+        <use xlink:href="#B" x="80" y="200"/>
+        <use xlink:href="#Q" x="120" y="200"/>
+        <use xlink:href="#K" x="160" y="200"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- b2-b3 c5-c4 c2-c3 d5-d4 c3xd4 b6xd4 -->
+  <view id="diagonal" viewBox="0 1136 244 284"/>
+  <g transform="translate(0 1136)">
+    <use xlink:href="#board"/>
+    <g class="men" transform="translate(22 22)">
+      <g stroke="none">
+        <use xlink:href="#mark" x="120" y="80"/>
+        <use xlink:href="#mark" x="80" y="120"/>
+        <use xlink:href="#mark" x="40" y="160"/>
+        <use xlink:href="#mark" x="0" y="200"/>
+      </g>
+      <g class="black">
+        <use xlink:href="#K" x="0" y="0"/>
+        <use xlink:href="#B" x="80" y="0"/>
+        <use xlink:href="#N" x="120" y="0"/>
+        <use xlink:href="#R" x="160" y="0"/>
+        <use xlink:href="#P" x="0" y="40"/>
+        <use xlink:href="#P" x="40" y="40"/>
+        <use xlink:href="#P" x="160" y="40"/>
+        <use xlink:href="#P" x="80" y="80"/>
+        <use xlink:href="#Q" x="120" y="80"/>
+      </g>
+      <g class="white">
+        <use xlink:href="#P" x="40" y="120"/>
+        <use xlink:href="#P" x="0" y="160"/>
+        <use xlink:href="#P" x="120" y="160"/>
+        <use xlink:href="#P" x="160" y="160"/>
+        <use xlink:href="#R" x="0" y="200"/>
+        <use xlink:href="#N" x="40" y="200"/>
+        <use xlink:href="#B" x="80" y="200"/>
+        <use xlink:href="#Q" x="120" y="200"/>
+        <use xlink:href="#K" x="160" y="200"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- c2-c3 b5-b4 b2-b3 d5-d4 -->
+  <view id="fork" viewBox="0 1420 244 284"/>
+  <g transform="translate(0 1420)">
+    <use xlink:href="#board"/>
+    <g class="men" transform="translate(22 22)">
+      <g stroke="none">
+        <use xlink:href="#mark" x="80" y="120"/>
+      </g>
+      <g class="black">
+        <use xlink:href="#K" x="0" y="0"/>
+        <use xlink:href="#Q" x="40" y="0"/>
+        <use xlink:href="#B" x="80" y="0"/>
+        <use xlink:href="#N" x="120" y="0"/>
+        <use xlink:href="#R" x="160" y="0"/>
+        <use xlink:href="#P" x="0" y="40"/>
+        <use xlink:href="#P" x="80" y="40"/>
+        <use xlink:href="#P" x="160" y="40"/>
+        <use xlink:href="#P" x="40" y="80"/>
+        <use xlink:href="#P" x="120" y="80"/>
+      </g>
+      <g class="white">
+        <use xlink:href="#P" x="40" y="120"/>
+        <use xlink:href="#P" x="80" y="120"/>
+        <use xlink:href="#P" x="0" y="160"/>
+        <use xlink:href="#P" x="120" y="160"/>
+        <use xlink:href="#P" x="160" y="160"/>
+        <use xlink:href="#R" x="0" y="200"/>
+        <use xlink:href="#N" x="40" y="200"/>
+        <use xlink:href="#B" x="80" y="200"/>
+        <use xlink:href="#Q" x="120" y="200"/>
+        <use xlink:href="#K" x="160" y="200"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- b2-b3 c5-c4 d2-d3 -->
+  <view id="plan" viewBox="0 1704 244 284"/>
+  <g transform="translate(0 1704)">
+    <use xlink:href="#board"/>
+    <g class="men" transform="translate(22 22)">
+      <g stroke="none">
+        <use xlink:href="#mark" x="80" y="80"/>
+      </g>
+      <g class="black">
+        <use xlink:href="#K" x="0" y="0"/>
+        <use xlink:href="#Q" x="40" y="0"/>
+        <use xlink:href="#B" x="80" y="0"/>
+        <use xlink:href="#N" x="120" y="0"/>
+        <use xlink:href="#R" x="160" y="0"/>
+        <use xlink:href="#P" x="0" y="40"/>
+        <use xlink:href="#P" x="40" y="40"/>
+        <use xlink:href="#P" x="120" y="40"/>
+        <use xlink:href="#P" x="160" y="40"/>
+        <use xlink:href="#P" x="80" y="80"/>
+      </g>
+      <g class="white">
+        <use xlink:href="#P" x="40" y="120"/>
+        <use xlink:href="#P" x="120" y="120"/>
+        <use xlink:href="#P" x="0" y="160"/>
+        <use xlink:href="#P" x="80" y="160"/>
+        <use xlink:href="#P" x="160" y="160"/>
+        <use xlink:href="#R" x="0" y="200"/>
+        <use xlink:href="#N" x="40" y="200"/>
+        <use xlink:href="#B" x="80" y="200"/>
+        <use xlink:href="#Q" x="120" y="200"/>
+        <use xlink:href="#K" x="160" y="200"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- a2-a3 d5-d4 -->
+  <view id="fawkes" viewBox="0 1988 244 284"/>
+  <g transform="translate(0 1988)">
+    <use xlink:href="#board"/>
+    <g class="men" transform="translate(22 22)">
+      <g stroke="none">
+        <use xlink:href="#mark" x="0" y="120"/>
+        <use xlink:href="#mark" x="80" y="120"/>
+      </g>
+      <g class="black">
+        <use xlink:href="#K" x="0" y="0"/>
+        <use xlink:href="#Q" x="40" y="0"/>
+        <use xlink:href="#B" x="80" y="0"/>
+        <use xlink:href="#N" x="120" y="0"/>
+        <use xlink:href="#R" x="160" y="0"/>
+        <use xlink:href="#P" x="0" y="40"/>
+        <use xlink:href="#P" x="40" y="40"/>
+        <use xlink:href="#P" x="80" y="40"/>
+        <use xlink:href="#P" x="160" y="40"/>
+        <use xlink:href="#P" x="120" y="80"/>
+      </g>
+      <g class="white">
+        <use xlink:href="#P" x="0" y="120"/>
+        <use xlink:href="#P" x="40" y="160"/>
+        <use xlink:href="#P" x="80" y="160"/>
+        <use xlink:href="#P" x="120" y="160"/>
+        <use xlink:href="#P" x="160" y="160"/>
+        <use xlink:href="#R" x="0" y="200"/>
+        <use xlink:href="#N" x="40" y="200"/>
+        <use xlink:href="#B" x="80" y="200"/>
+        <use xlink:href="#Q" x="120" y="200"/>
+        <use xlink:href="#K" x="160" y="200"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- d2-d3 d5-d4 b2-b3 e5-e4 -->
+  <view id="holmes" viewBox="0 2272 244 284"/>
+  <g transform="translate(0 2272)">
+    <use xlink:href="#board"/>
+    <g class="men" transform="translate(22 22)">
+      <g stroke="none">
+        <use xlink:href="#mark" x="120" y="120"/>
+        <use xlink:href="#mark" x="120" y="80"/>
+      </g>
+      <g class="black">
+        <use xlink:href="#K" x="0" y="0"/>
+        <use xlink:href="#Q" x="40" y="0"/>
+        <use xlink:href="#B" x="80" y="0"/>
+        <use xlink:href="#N" x="120" y="0"/>
+        <use xlink:href="#R" x="160" y="0"/>
+        <use xlink:href="#P" x="0" y="40"/>
+        <use xlink:href="#P" x="40" y="40"/>
+        <use xlink:href="#P" x="80" y="40"/>
+        <use xlink:href="#P" x="120" y="80"/>
+        <use xlink:href="#P" x="160" y="80"/>
+      </g>
+      <g class="white">
+        <use xlink:href="#P" x="40" y="120"/>
+        <use xlink:href="#P" x="120" y="120"/>
+        <use xlink:href="#P" x="0" y="160"/>
+        <use xlink:href="#P" x="80" y="160"/>
+        <use xlink:href="#P" x="160" y="160"/>
+        <use xlink:href="#R" x="0" y="200"/>
+        <use xlink:href="#N" x="40" y="200"/>
+        <use xlink:href="#B" x="80" y="200"/>
+        <use xlink:href="#Q" x="120" y="200"/>
+        <use xlink:href="#K" x="160" y="200"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- e2-e3 d5-d4 -->
+  <view id="babington" viewBox="0 2556 244 284"/>
+  <g transform="translate(0 2556)">
+    <use xlink:href="#board"/>
+    <g class="men" transform="translate(22 22)">
+      <g stroke="none">
+        <use xlink:href="#mark" x="160" y="120"/>
+      </g>
+      <g class="black">
+        <use xlink:href="#K" x="0" y="0"/>
+        <use xlink:href="#Q" x="40" y="0"/>
+        <use xlink:href="#B" x="80" y="0"/>
+        <use xlink:href="#N" x="120" y="0"/>
+        <use xlink:href="#R" x="160" y="0"/>
+        <use xlink:href="#P" x="0" y="40"/>
+        <use xlink:href="#P" x="40" y="40"/>
+        <use xlink:href="#P" x="80" y="40"/>
+        <use xlink:href="#P" x="160" y="40"/>
+        <use xlink:href="#P" x="120" y="80"/>
+      </g>
+      <g class="white">
+        <use xlink:href="#P" x="160" y="120"/>
+        <use xlink:href="#P" x="0" y="160"/>
+        <use xlink:href="#P" x="40" y="160"/>
+        <use xlink:href="#P" x="80" y="160"/>
+        <use xlink:href="#P" x="120" y="160"/>
+        <use xlink:href="#R" x="0" y="200"/>
+        <use xlink:href="#N" x="40" y="200"/>
+        <use xlink:href="#B" x="80" y="200"/>
+        <use xlink:href="#Q" x="120" y="200"/>
+        <use xlink:href="#K" x="160" y="200"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- d2-d3 b5-b4 a2-a3 b4xa3 -->
+  <view id="flag" viewBox="0 2840 244 284"/>
+  <g transform="translate(0 2840)">
+    <use xlink:href="#board"/>
+    <g class="men" transform="translate(22 22)">
+      <g stroke="none">
+        <use xlink:href="#mark" x="0" y="120"/>
+      </g>
+      <g class="black">
+        <use xlink:href="#K" x="0" y="0"/>
+        <use xlink:href="#Q" x="40" y="0"/>
+        <use xlink:href="#B" x="80" y="0"/>
+        <use xlink:href="#N" x="120" y="0"/>
+        <use xlink:href="#R" x="160" y="0"/>
+        <use xlink:href="#P" x="0" y="40"/>
+        <use xlink:href="#P" x="80" y="40"/>
+        <use xlink:href="#P" x="120" y="40"/>
+        <use xlink:href="#P" x="160" y="40"/>
+        <use xlink:href="#P" x="0" y="120"/>
+      </g>
+      <g class="white">
+        <use xlink:href="#P" x="120" y="120"/>
+        <use xlink:href="#P" x="40" y="160"/>
+        <use xlink:href="#P" x="80" y="160"/>
+        <use xlink:href="#P" x="160" y="160"/>
+        <use xlink:href="#R" x="0" y="200"/>
+        <use xlink:href="#N" x="40" y="200"/>
+        <use xlink:href="#B" x="80" y="200"/>
+        <use xlink:href="#Q" x="120" y="200"/>
+        <use xlink:href="#K" x="160" y="200"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- b2-b3 a5-a4 b3xa4 b5xa4 b1-a3 b6-a5 -->
+  <view id="branch" viewBox="0 3124 244 284"/>
+  <g transform="translate(0 3124)">
+    <use xlink:href="#board"/>
+    <g class="men" transform="translate(22 22)">
+      <g stroke="none">
+        <use xlink:href="#mark" x="0" y="40"/>
+        <use xlink:href="#mark" x="160" y="200"/>
+      </g>
+      <g class="black">
+        <use xlink:href="#K" x="0" y="0"/>
+        <use xlink:href="#B" x="80" y="0"/>
+        <use xlink:href="#N" x="120" y="0"/>
+        <use xlink:href="#R" x="160" y="0"/>
+        <use xlink:href="#Q" x="0" y="40"/>
+        <use xlink:href="#P" x="80" y="40"/>
+        <use xlink:href="#P" x="120" y="40"/>
+        <use xlink:href="#P" x="160" y="40"/>
+        <use xlink:href="#P" x="0" y="80"/>
+      </g>
+      <g class="white">
+        <use xlink:href="#N" x="0" y="120"/>
+        <use xlink:href="#P" x="0" y="160"/>
+        <use xlink:href="#P" x="80" y="160"/>
+        <use xlink:href="#P" x="120" y="160"/>
+        <use xlink:href="#P" x="160" y="160"/>
+        <use xlink:href="#R" x="0" y="200"/>
+        <use xlink:href="#B" x="80" y="200"/>
+        <use xlink:href="#Q" x="120" y="200"/>
+        <use xlink:href="#K" x="160" y="200"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- e2-e3 d5-d4 e3xd4 -->
+  <view id="letter" viewBox="0 3408 244 284"/>
+  <g transform="translate(0 3408)">
+    <use xlink:href="#board"/>
+    <g class="men" transform="translate(22 22)">
+      <g stroke="none">
+        <use xlink:href="#mark" x="120" y="80"/>
+      </g>
+      <g class="black">
+        <use xlink:href="#K" x="0" y="0"/>
+        <use xlink:href="#Q" x="40" y="0"/>
+        <use xlink:href="#B" x="80" y="0"/>
+        <use xlink:href="#N" x="120" y="0"/>
+        <use xlink:href="#R" x="160" y="0"/>
+        <use xlink:href="#P" x="0" y="40"/>
+        <use xlink:href="#P" x="40" y="40"/>
+        <use xlink:href="#P" x="80" y="40"/>
+        <use xlink:href="#P" x="160" y="40"/>
+      </g>
+      <g class="white">
+        <use xlink:href="#P" x="120" y="80"/>
+        <use xlink:href="#P" x="0" y="160"/>
+        <use xlink:href="#P" x="40" y="160"/>
+        <use xlink:href="#P" x="80" y="160"/>
+        <use xlink:href="#P" x="120" y="160"/>
+        <use xlink:href="#R" x="0" y="200"/>
+        <use xlink:href="#N" x="40" y="200"/>
+        <use xlink:href="#B" x="80" y="200"/>
+        <use xlink:href="#Q" x="120" y="200"/>
+        <use xlink:href="#K" x="160" y="200"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- e2-e3 d5-d4 e3xd4 e5xd4 -->
+  <view id="file" viewBox="0 3692 244 284"/>
+  <g transform="translate(0 3692)">
+    <use xlink:href="#board"/>
+    <g class="men" transform="translate(22 22)">
+      <g stroke="none">
+        <use xlink:href="#mark" x="160" y="0"/>
+        <use xlink:href="#mark" x="160" y="40"/>
+        <use xlink:href="#mark" x="160" y="80"/>
+        <use xlink:href="#mark" x="160" y="120"/>
+        <use xlink:href="#mark" x="160" y="160"/>
+        <use xlink:href="#mark" x="160" y="200"/>
+      </g>
+      <g class="black">
+        <use xlink:href="#K" x="0" y="0"/>
+        <use xlink:href="#Q" x="40" y="0"/>
+        <use xlink:href="#B" x="80" y="0"/>
+        <use xlink:href="#N" x="120" y="0"/>
+        <use xlink:href="#R" x="160" y="0"/>
+        <use xlink:href="#P" x="0" y="40"/>
+        <use xlink:href="#P" x="40" y="40"/>
+        <use xlink:href="#P" x="80" y="40"/>
+        <use xlink:href="#P" x="120" y="80"/>
+      </g>
+      <g class="white">
+        <use xlink:href="#P" x="0" y="160"/>
+        <use xlink:href="#P" x="40" y="160"/>
+        <use xlink:href="#P" x="80" y="160"/>
+        <use xlink:href="#P" x="120" y="160"/>
+        <use xlink:href="#R" x="0" y="200"/>
+        <use xlink:href="#N" x="40" y="200"/>
+        <use xlink:href="#B" x="80" y="200"/>
+        <use xlink:href="#Q" x="120" y="200"/>
+        <use xlink:href="#K" x="160" y="200"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- b2-b3 -->
+  <view id="step-one" viewBox="0 3976 244 284"/>
+  <g transform="translate(0 3976)">
+    <use xlink:href="#board"/>
+    <g class="men" transform="translate(22 22)">
+      <g stroke="none">
+        <use xlink:href="#mark" x="40" y="160"/>
+        <use xlink:href="#mark" x="40" y="120"/>
+      </g>
+      <g class="black">
+        <use xlink:href="#K" x="0" y="0"/>
+        <use xlink:href="#Q" x="40" y="0"/>
+        <use xlink:href="#B" x="80" y="0"/>
+        <use xlink:href="#N" x="120" y="0"/>
+        <use xlink:href="#R" x="160" y="0"/>
+        <use xlink:href="#P" x="0" y="40"/>
+        <use xlink:href="#P" x="40" y="40"/>
+        <use xlink:href="#P" x="80" y="40"/>
+        <use xlink:href="#P" x="120" y="40"/>
+        <use xlink:href="#P" x="160" y="40"/>
+      </g>
+      <g class="white">
+        <use xlink:href="#P" x="40" y="120"/>
+        <use xlink:href="#P" x="0" y="160"/>
+        <use xlink:href="#P" x="80" y="160"/>
+        <use xlink:href="#P" x="120" y="160"/>
+        <use xlink:href="#P" x="160" y="160"/>
+        <use xlink:href="#R" x="0" y="200"/>
+        <use xlink:href="#N" x="40" y="200"/>
+        <use xlink:href="#B" x="80" y="200"/>
+        <use xlink:href="#Q" x="120" y="200"/>
+        <use xlink:href="#K" x="160" y="200"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- b2-b3 c5-c4 -->
+  <view id="step-two" viewBox="0 4260 244 284"/>
+  <g transform="translate(0 4260)">
+    <use xlink:href="#board"/>
+    <g class="men" transform="translate(22 22)">
+      <g stroke="none">
+        <use xlink:href="#mark" x="80" y="40"/>
+        <use xlink:href="#mark" x="80" y="80"/>
+      </g>
+      <g class="black">
+        <use xlink:href="#K" x="0" y="0"/>
+        <use xlink:href="#Q" x="40" y="0"/>
+        <use xlink:href="#B" x="80" y="0"/>
+        <use xlink:href="#N" x="120" y="0"/>
+        <use xlink:href="#R" x="160" y="0"/>
+        <use xlink:href="#P" x="0" y="40"/>
+        <use xlink:href="#P" x="40" y="40"/>
+        <use xlink:href="#P" x="120" y="40"/>
+        <use xlink:href="#P" x="160" y="40"/>
+        <use xlink:href="#P" x="80" y="80"/>
+      </g>
+      <g class="white">
+        <use xlink:href="#P" x="40" y="120"/>
+        <use xlink:href="#P" x="0" y="160"/>
+        <use xlink:href="#P" x="80" y="160"/>
+        <use xlink:href="#P" x="120" y="160"/>
+        <use xlink:href="#P" x="160" y="160"/>
+        <use xlink:href="#R" x="0" y="200"/>
+        <use xlink:href="#N" x="40" y="200"/>
+        <use xlink:href="#B" x="80" y="200"/>
+        <use xlink:href="#Q" x="120" y="200"/>
+        <use xlink:href="#K" x="160" y="200"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- b2-b3 c5-c4 c2-c3 -->
+  <view id="step-three" viewBox="0 4544 244 284"/>
+  <g transform="translate(0 4544)">
+    <use xlink:href="#board"/>
+    <g class="men" transform="translate(22 22)">
+      <g stroke="none">
+        <use xlink:href="#mark" x="80" y="160"/>
+        <use xlink:href="#mark" x="80" y="120"/>
+      </g>
+      <g class="black">
+        <use xlink:href="#K" x="0" y="0"/>
+        <use xlink:href="#Q" x="40" y="0"/>
+        <use xlink:href="#B" x="80" y="0"/>
+        <use xlink:href="#N" x="120" y="0"/>
+        <use xlink:href="#R" x="160" y="0"/>
+        <use xlink:href="#P" x="0" y="40"/>
+        <use xlink:href="#P" x="40" y="40"/>
+        <use xlink:href="#P" x="120" y="40"/>
+        <use xlink:href="#P" x="160" y="40"/>
+        <use xlink:href="#P" x="80" y="80"/>
+      </g>
+      <g class="white">
+        <use xlink:href="#P" x="40" y="120"/>
+        <use xlink:href="#P" x="80" y="120"/>
+        <use xlink:href="#P" x="0" y="160"/>
+        <use xlink:href="#P" x="120" y="160"/>
+        <use xlink:href="#P" x="160" y="160"/>
+        <use xlink:href="#R" x="0" y="200"/>
+        <use xlink:href="#N" x="40" y="200"/>
+        <use xlink:href="#B" x="80" y="200"/>
+        <use xlink:href="#Q" x="120" y="200"/>
+        <use xlink:href="#K" x="160" y="200"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- b2-b3 c5-c4 c2-c3 c4xb3 -->
+  <view id="step-four" viewBox="0 4828 244 284"/>
+  <g transform="translate(0 4828)">
+    <use xlink:href="#board"/>
+    <g class="men" transform="translate(22 22)">
+      <g stroke="none">
+        <use xlink:href="#mark" x="80" y="80"/>
+        <use xlink:href="#mark" x="40" y="120"/>
+      </g>
+      <g class="black">
+        <use xlink:href="#K" x="0" y="0"/>
+        <use xlink:href="#Q" x="40" y="0"/>
+        <use xlink:href="#B" x="80" y="0"/>
+        <use xlink:href="#N" x="120" y="0"/>
+        <use xlink:href="#R" x="160" y="0"/>
+        <use xlink:href="#P" x="0" y="40"/>
+        <use xlink:href="#P" x="40" y="40"/>
+        <use xlink:href="#P" x="120" y="40"/>
+        <use xlink:href="#P" x="160" y="40"/>
+        <use xlink:href="#P" x="40" y="120"/>
+      </g>
+      <g class="white">
+        <use xlink:href="#P" x="80" y="120"/>
+        <use xlink:href="#P" x="0" y="160"/>
+        <use xlink:href="#P" x="120" y="160"/>
+        <use xlink:href="#P" x="160" y="160"/>
+        <use xlink:href="#R" x="0" y="200"/>
+        <use xlink:href="#N" x="40" y="200"/>
+        <use xlink:href="#B" x="80" y="200"/>
+        <use xlink:href="#Q" x="120" y="200"/>
+        <use xlink:href="#K" x="160" y="200"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- b2-b3 c5-c4 b3xc4 b5xc4 -->
+  <view id="queen-file" viewBox="0 5112 244 284"/>
+  <g transform="translate(0 5112)">
+    <use xlink:href="#board"/>
+    <g class="men" transform="translate(22 22)">
+      <g stroke="none">
+        <use xlink:href="#mark" x="40" y="0"/>
+        <use xlink:href="#mark" x="40" y="40"/>
+        <use xlink:href="#mark" x="40" y="80"/>
+        <use xlink:href="#mark" x="40" y="120"/>
+        <use xlink:href="#mark" x="40" y="160"/>
+        <use xlink:href="#mark" x="40" y="200"/>
+      </g>
+      <g class="black">
+        <use xlink:href="#K" x="0" y="0"/>
+        <use xlink:href="#Q" x="40" y="0"/>
+        <use xlink:href="#B" x="80" y="0"/>
+        <use xlink:href="#N" x="120" y="0"/>
+        <use xlink:href="#R" x="160" y="0"/>
+        <use xlink:href="#P" x="0" y="40"/>
+        <use xlink:href="#P" x="120" y="40"/>
+        <use xlink:href="#P" x="160" y="40"/>
+        <use xlink:href="#P" x="80" y="80"/>
+      </g>
+      <g class="white">
+        <use xlink:href="#P" x="0" y="160"/>
+        <use xlink:href="#P" x="80" y="160"/>
+        <use xlink:href="#P" x="120" y="160"/>
+        <use xlink:href="#P" x="160" y="160"/>
+        <use xlink:href="#R" x="0" y="200"/>
+        <use xlink:href="#N" x="40" y="200"/>
+        <use xlink:href="#B" x="80" y="200"/>
+        <use xlink:href="#Q" x="120" y="200"/>
+        <use xlink:href="#K" x="160" y="200"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- b2-b3 c5-c4 c2-c3 c4xb3 a2xb3 -->
+  <view id="rook-file" viewBox="0 5396 244 284"/>
+  <g transform="translate(0 5396)">
+    <use xlink:href="#board"/>
+    <g class="men" transform="translate(22 22)">
+      <g stroke="none">
+        <use xlink:href="#mark" x="0" y="200"/>
+        <use xlink:href="#mark" x="0" y="160"/>
+        <use xlink:href="#mark" x="0" y="120"/>
+        <use xlink:href="#mark" x="0" y="80"/>
+        <use xlink:href="#mark" x="0" y="40"/>
+      </g>
+      <g class="black">
+        <use xlink:href="#K" x="0" y="0"/>
+        <use xlink:href="#Q" x="40" y="0"/>
+        <use xlink:href="#B" x="80" y="0"/>
+        <use xlink:href="#N" x="120" y="0"/>
+        <use xlink:href="#R" x="160" y="0"/>
+        <use xlink:href="#P" x="0" y="40"/>
+        <use xlink:href="#P" x="40" y="40"/>
+        <use xlink:href="#P" x="120" y="40"/>
+        <use xlink:href="#P" x="160" y="40"/>
+      </g>
+      <g class="white">
+        <use xlink:href="#P" x="40" y="120"/>
+        <use xlink:href="#P" x="80" y="120"/>
+        <use xlink:href="#P" x="120" y="160"/>
+        <use xlink:href="#P" x="160" y="160"/>
+        <use xlink:href="#R" x="0" y="200"/>
+        <use xlink:href="#N" x="40" y="200"/>
+        <use xlink:href="#B" x="80" y="200"/>
+        <use xlink:href="#Q" x="120" y="200"/>
+        <use xlink:href="#K" x="160" y="200"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- c2-c3 d5-d4 b2-b3 d4xc3 b1xc3 -->
+  <view id="delivery" viewBox="0 5680 244 284"/>
+  <g transform="translate(0 5680)">
+    <use xlink:href="#board"/>
+    <g class="men" transform="translate(22 22)">
+      <g stroke="none">
+        <use xlink:href="#mark" x="80" y="120"/>
+        <use xlink:href="#mark" x="40" y="40"/>
+        <use xlink:href="#mark" x="120" y="40"/>
+      </g>
+      <g class="black">
+        <use xlink:href="#K" x="0" y="0"/>
+        <use xlink:href="#Q" x="40" y="0"/>
+        <use xlink:href="#B" x="80" y="0"/>
+        <use xlink:href="#N" x="120" y="0"/>
+        <use xlink:href="#R" x="160" y="0"/>
+        <use xlink:href="#P" x="0" y="40"/>
+        <use xlink:href="#P" x="40" y="40"/>
+        <use xlink:href="#P" x="80" y="40"/>
+        <use xlink:href="#P" x="160" y="40"/>
+      </g>
+      <g class="white">
+        <use xlink:href="#P" x="40" y="120"/>
+        <use xlink:href="#N" x="80" y="120"/>
+        <use xlink:href="#P" x="0" y="160"/>
+        <use xlink:href="#P" x="120" y="160"/>
+        <use xlink:href="#P" x="160" y="160"/>
+        <use xlink:href="#R" x="0" y="200"/>
+        <use xlink:href="#B" x="80" y="200"/>
+        <use xlink:href="#Q" x="120" y="200"/>
+        <use xlink:href="#K" x="160" y="200"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- b2-b3 c5-c4 c2-c3 d5-d4 d1-c2 b6-c5 -->
+  <view id="guard" viewBox="0 5964 244 284"/>
+  <g transform="translate(0 5964)">
+    <use xlink:href="#board"/>
+    <g class="men" transform="translate(22 22)">
+      <g stroke="none">
+        <use xlink:href="#mark" x="80" y="160"/>
+        <use xlink:href="#mark" x="80" y="40"/>
+      </g>
+      <g class="black">
+        <use xlink:href="#K" x="0" y="0"/>
+        <use xlink:href="#B" x="80" y="0"/>
+        <use xlink:href="#N" x="120" y="0"/>
+        <use xlink:href="#R" x="160" y="0"/>
+        <use xlink:href="#P" x="0" y="40"/>
+        <use xlink:href="#P" x="40" y="40"/>
+        <use xlink:href="#Q" x="80" y="40"/>
+        <use xlink:href="#P" x="160" y="40"/>
+        <use xlink:href="#P" x="80" y="80"/>
+        <use xlink:href="#P" x="120" y="80"/>
+      </g>
+      <g class="white">
+        <use xlink:href="#P" x="40" y="120"/>
+        <use xlink:href="#P" x="80" y="120"/>
+        <use xlink:href="#P" x="0" y="160"/>
+        <use xlink:href="#Q" x="80" y="160"/>
+        <use xlink:href="#P" x="120" y="160"/>
+        <use xlink:href="#P" x="160" y="160"/>
+        <use xlink:href="#R" x="0" y="200"/>
+        <use xlink:href="#N" x="40" y="200"/>
+        <use xlink:href="#B" x="80" y="200"/>
+        <use xlink:href="#K" x="160" y="200"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- c2-c3 b5-b4 b2-b3 d5-d4 c3-c4 -->
+  <view id="between" viewBox="0 6248 244 284"/>
+  <g transform="translate(0 6248)">
+    <use xlink:href="#board"/>
+    <g class="men" transform="translate(22 22)">
+      <g stroke="none">
+        <use xlink:href="#mark" x="80" y="80"/>
+      </g>
+      <g class="black">
+        <use xlink:href="#K" x="0" y="0"/>
+        <use xlink:href="#Q" x="40" y="0"/>
+        <use xlink:href="#B" x="80" y="0"/>
+        <use xlink:href="#N" x="120" y="0"/>
+        <use xlink:href="#R" x="160" y="0"/>
+        <use xlink:href="#P" x="0" y="40"/>
+        <use xlink:href="#P" x="80" y="40"/>
+        <use xlink:href="#P" x="160" y="40"/>
+        <use xlink:href="#P" x="40" y="80"/>
+        <use xlink:href="#P" x="120" y="80"/>
+      </g>
+      <g class="white">
+        <use xlink:href="#P" x="80" y="80"/>
+        <use xlink:href="#P" x="40" y="120"/>
+        <use xlink:href="#P" x="0" y="160"/>
+        <use xlink:href="#P" x="120" y="160"/>
+        <use xlink:href="#P" x="160" y="160"/>
+        <use xlink:href="#R" x="0" y="200"/>
+        <use xlink:href="#N" x="40" y="200"/>
+        <use xlink:href="#B" x="80" y="200"/>
+        <use xlink:href="#Q" x="120" y="200"/>
+        <use xlink:href="#K" x="160" y="200"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- b2-b3 c5-c4 d2-d3 d5-d4 -->
+  <view id="choice" viewBox="0 6532 244 284"/>
+  <g transform="translate(0 6532)">
+    <use xlink:href="#board"/>
+    <g class="men" transform="translate(22 22)">
+      <g stroke="none">
+        <use xlink:href="#mark" x="120" y="80"/>
+        <use xlink:href="#mark" x="80" y="80"/>
+      </g>
+      <g class="black">
+        <use xlink:href="#K" x="0" y="0"/>
+        <use xlink:href="#Q" x="40" y="0"/>
+        <use xlink:href="#B" x="80" y="0"/>
+        <use xlink:href="#N" x="120" y="0"/>
+        <use xlink:href="#R" x="160" y="0"/>
+        <use xlink:href="#P" x="0" y="40"/>
+        <use xlink:href="#P" x="40" y="40"/>
+        <use xlink:href="#P" x="160" y="40"/>
+        <use xlink:href="#P" x="80" y="80"/>
+        <use xlink:href="#P" x="120" y="80"/>
+      </g>
+      <g class="white">
+        <use xlink:href="#P" x="40" y="120"/>
+        <use xlink:href="#P" x="120" y="120"/>
+        <use xlink:href="#P" x="0" y="160"/>
+        <use xlink:href="#P" x="80" y="160"/>
+        <use xlink:href="#P" x="160" y="160"/>
+        <use xlink:href="#R" x="0" y="200"/>
+        <use xlink:href="#N" x="40" y="200"/>
+        <use xlink:href="#B" x="80" y="200"/>
+        <use xlink:href="#Q" x="120" y="200"/>
+        <use xlink:href="#K" x="160" y="200"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- b2-b3 c5-c4 d2-d3 d5-d4 b3xc4 b5xc4 d3xc4 d6xc4 -->
+  <view id="late-knight" viewBox="0 6816 244 284"/>
+  <g transform="translate(0 6816)">
+    <use xlink:href="#board"/>
+    <g class="men" transform="translate(22 22)">
+      <g stroke="none">
+        <use xlink:href="#mark" x="80" y="80"/>
+      </g>
+      <g class="black">
+        <use xlink:href="#K" x="0" y="0"/>
+        <use xlink:href="#Q" x="40" y="0"/>
+        <use xlink:href="#B" x="80" y="0"/>
+        <use xlink:href="#R" x="160" y="0"/>
+        <use xlink:href="#P" x="0" y="40"/>
+        <use xlink:href="#P" x="160" y="40"/>
+        <use xlink:href="#N" x="80" y="80"/>
+        <use xlink:href="#P" x="120" y="80"/>
+      </g>
+      <g class="white">
+        <use xlink:href="#P" x="0" y="160"/>
+        <use xlink:href="#P" x="80" y="160"/>
+        <use xlink:href="#P" x="160" y="160"/>
+        <use xlink:href="#R" x="0" y="200"/>
+        <use xlink:href="#N" x="40" y="200"/>
+        <use xlink:href="#B" x="80" y="200"/>
+        <use xlink:href="#Q" x="120" y="200"/>
+        <use xlink:href="#K" x="160" y="200"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- a2-a3 d5-d4 b2-b3 a5-a4 c1-b2 -->
+  <view id="parliament" viewBox="0 7100 244 284"/>
+  <g transform="translate(0 7100)">
+    <use xlink:href="#board"/>
+    <g class="men" transform="translate(22 22)">
+      <g stroke="none">
+        <use xlink:href="#mark" x="40" y="160"/>
+        <use xlink:href="#mark" x="80" y="120"/>
+        <use xlink:href="#mark" x="120" y="80"/>
+      </g>
+      <g class="black">
+        <use xlink:href="#K" x="0" y="0"/>
+        <use xlink:href="#Q" x="40" y="0"/>
+        <use xlink:href="#B" x="80" y="0"/>
+        <use xlink:href="#N" x="120" y="0"/>
+        <use xlink:href="#R" x="160" y="0"/>
+        <use xlink:href="#P" x="40" y="40"/>
+        <use xlink:href="#P" x="80" y="40"/>
+        <use xlink:href="#P" x="160" y="40"/>
+        <use xlink:href="#P" x="0" y="80"/>
+        <use xlink:href="#P" x="120" y="80"/>
+      </g>
+      <g class="white">
+        <use xlink:href="#P" x="0" y="120"/>
+        <use xlink:href="#P" x="40" y="120"/>
+        <use xlink:href="#B" x="40" y="160"/>
+        <use xlink:href="#P" x="80" y="160"/>
+        <use xlink:href="#P" x="120" y="160"/>
+        <use xlink:href="#P" x="160" y="160"/>
+        <use xlink:href="#R" x="0" y="200"/>
+        <use xlink:href="#N" x="40" y="200"/>
+        <use xlink:href="#Q" x="120" y="200"/>
+        <use xlink:href="#K" x="160" y="200"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- d2-d3 d5-d4 b2-b3 e5-e4 c1-b2 -->
+  <view id="answer" viewBox="0 7384 244 284"/>
+  <g transform="translate(0 7384)">
+    <use xlink:href="#board"/>
+    <g class="men" transform="translate(22 22)">
+      <g stroke="none">
+        <use xlink:href="#mark" x="40" y="160"/>
+        <use xlink:href="#mark" x="80" y="120"/>
+        <use xlink:href="#mark" x="120" y="80"/>
+      </g>
+      <g class="black">
+        <use xlink:href="#K" x="0" y="0"/>
+        <use xlink:href="#Q" x="40" y="0"/>
+        <use xlink:href="#B" x="80" y="0"/>
+        <use xlink:href="#N" x="120" y="0"/>
+        <use xlink:href="#R" x="160" y="0"/>
+        <use xlink:href="#P" x="0" y="40"/>
+        <use xlink:href="#P" x="40" y="40"/>
+        <use xlink:href="#P" x="80" y="40"/>
+        <use xlink:href="#P" x="120" y="80"/>
+        <use xlink:href="#P" x="160" y="80"/>
+      </g>
+      <g class="white">
+        <use xlink:href="#P" x="40" y="120"/>
+        <use xlink:href="#P" x="120" y="120"/>
+        <use xlink:href="#P" x="0" y="160"/>
+        <use xlink:href="#B" x="40" y="160"/>
+        <use xlink:href="#P" x="80" y="160"/>
+        <use xlink:href="#P" x="160" y="160"/>
+        <use xlink:href="#R" x="0" y="200"/>
+        <use xlink:href="#N" x="40" y="200"/>
+        <use xlink:href="#Q" x="120" y="200"/>
+        <use xlink:href="#K" x="160" y="200"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- d2-d3 b5-b4 a2-a3 b4xa3 a1xa3 -->
+  <view id="lift" viewBox="0 7668 244 284"/>
+  <g transform="translate(0 7668)">
+    <use xlink:href="#board"/>
+    <g class="men" transform="translate(22 22)">
+      <g stroke="none">
+        <use xlink:href="#mark" x="0" y="120"/>
+        <use xlink:href="#mark" x="40" y="120"/>
+        <use xlink:href="#mark" x="80" y="120"/>
+        <use xlink:href="#mark" x="120" y="120"/>
+      </g>
+      <g class="black">
+        <use xlink:href="#K" x="0" y="0"/>
+        <use xlink:href="#Q" x="40" y="0"/>
+        <use xlink:href="#B" x="80" y="0"/>
+        <use xlink:href="#N" x="120" y="0"/>
+        <use xlink:href="#R" x="160" y="0"/>
+        <use xlink:href="#P" x="0" y="40"/>
+        <use xlink:href="#P" x="80" y="40"/>
+        <use xlink:href="#P" x="120" y="40"/>
+        <use xlink:href="#P" x="160" y="40"/>
+      </g>
+      <g class="white">
+        <use xlink:href="#R" x="0" y="120"/>
+        <use xlink:href="#P" x="120" y="120"/>
+        <use xlink:href="#P" x="40" y="160"/>
+        <use xlink:href="#P" x="80" y="160"/>
+        <use xlink:href="#P" x="160" y="160"/>
+        <use xlink:href="#N" x="40" y="200"/>
+        <use xlink:href="#B" x="80" y="200"/>
+        <use xlink:href="#Q" x="120" y="200"/>
+        <use xlink:href="#K" x="160" y="200"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- d2-d3 b5-b4 a2-a3 b4xa3 b2xa3 -->
+  <view id="blocked" viewBox="0 7952 244 284"/>
+  <g transform="translate(0 7952)">
+    <use xlink:href="#board"/>
+    <g class="men" transform="translate(22 22)">
+      <g stroke="none">
+        <use xlink:href="#mark" x="0" y="120"/>
+        <use xlink:href="#mark" x="0" y="200"/>
+      </g>
+      <g class="black">
+        <use xlink:href="#K" x="0" y="0"/>
+        <use xlink:href="#Q" x="40" y="0"/>
+        <use xlink:href="#B" x="80" y="0"/>
+        <use xlink:href="#N" x="120" y="0"/>
+        <use xlink:href="#R" x="160" y="0"/>
+        <use xlink:href="#P" x="0" y="40"/>
+        <use xlink:href="#P" x="80" y="40"/>
+        <use xlink:href="#P" x="120" y="40"/>
+        <use xlink:href="#P" x="160" y="40"/>
+      </g>
+      <g class="white">
+        <use xlink:href="#P" x="0" y="120"/>
+        <use xlink:href="#P" x="120" y="120"/>
+        <use xlink:href="#P" x="80" y="160"/>
+        <use xlink:href="#P" x="160" y="160"/>
+        <use xlink:href="#R" x="0" y="200"/>
+        <use xlink:href="#N" x="40" y="200"/>
+        <use xlink:href="#B" x="80" y="200"/>
+        <use xlink:href="#Q" x="120" y="200"/>
+        <use xlink:href="#K" x="160" y="200"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- b2-b3 a5-a4 b3xa4 b5xa4 b1-a3 b6-a5 c2-c3 -->
+  <view id="gadget" viewBox="0 8236 244 284"/>
+  <g transform="translate(0 8236)">
+    <use xlink:href="#board"/>
+    <g class="men" transform="translate(22 22)">
+      <g stroke="none">
+        <use xlink:href="#mark" x="120" y="200"/>
+        <use xlink:href="#mark" x="80" y="160"/>
+        <use xlink:href="#mark" x="40" y="120"/>
+        <use xlink:href="#mark" x="0" y="80"/>
+        <use xlink:href="#mark" x="80" y="120"/>
+      </g>
+      <g class="black">
+        <use xlink:href="#K" x="0" y="0"/>
+        <use xlink:href="#B" x="80" y="0"/>
+        <use xlink:href="#N" x="120" y="0"/>
+        <use xlink:href="#R" x="160" y="0"/>
+        <use xlink:href="#Q" x="0" y="40"/>
+        <use xlink:href="#P" x="80" y="40"/>
+        <use xlink:href="#P" x="120" y="40"/>
+        <use xlink:href="#P" x="160" y="40"/>
+        <use xlink:href="#P" x="0" y="80"/>
+      </g>
+      <g class="white">
+        <use xlink:href="#N" x="0" y="120"/>
+        <use xlink:href="#P" x="80" y="120"/>
+        <use xlink:href="#P" x="0" y="160"/>
+        <use xlink:href="#P" x="120" y="160"/>
+        <use xlink:href="#P" x="160" y="160"/>
+        <use xlink:href="#R" x="0" y="200"/>
+        <use xlink:href="#B" x="80" y="200"/>
+        <use xlink:href="#Q" x="120" y="200"/>
+        <use xlink:href="#K" x="160" y="200"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- e2-e3 d5-d4 a2-a3 d4xe3 d2xe3 -->
+  <view id="safe" viewBox="0 8520 244 284"/>
+  <g transform="translate(0 8520)">
+    <use xlink:href="#board"/>
+    <g class="men" transform="translate(22 22)">
+      <g stroke="none">
+        <use xlink:href="#mark" x="160" y="40"/>
+        <use xlink:href="#mark" x="160" y="120"/>
+      </g>
+      <g class="black">
+        <use xlink:href="#K" x="0" y="0"/>
+        <use xlink:href="#Q" x="40" y="0"/>
+        <use xlink:href="#B" x="80" y="0"/>
+        <use xlink:href="#N" x="120" y="0"/>
+        <use xlink:href="#R" x="160" y="0"/>
+        <use xlink:href="#P" x="0" y="40"/>
+        <use xlink:href="#P" x="40" y="40"/>
+        <use xlink:href="#P" x="80" y="40"/>
+        <use xlink:href="#P" x="160" y="40"/>
+      </g>
+      <g class="white">
+        <use xlink:href="#P" x="0" y="120"/>
+        <use xlink:href="#P" x="160" y="120"/>
+        <use xlink:href="#P" x="40" y="160"/>
+        <use xlink:href="#P" x="80" y="160"/>
+        <use xlink:href="#R" x="0" y="200"/>
+        <use xlink:href="#N" x="40" y="200"/>
+        <use xlink:href="#B" x="80" y="200"/>
+        <use xlink:href="#Q" x="120" y="200"/>
+        <use xlink:href="#K" x="160" y="200"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- e2-e3 d5-d4 e3xd4 e5xd4 d1-e2 -->
+  <view id="reply" viewBox="0 8804 244 284"/>
+  <g transform="translate(0 8804)">
+    <use xlink:href="#board"/>
+    <g class="men" transform="translate(22 22)">
+      <g stroke="none">
+        <use xlink:href="#mark" x="160" y="160"/>
+        <use xlink:href="#mark" x="160" y="0"/>
+      </g>
+      <g class="black">
+        <use xlink:href="#K" x="0" y="0"/>
+        <use xlink:href="#Q" x="40" y="0"/>
+        <use xlink:href="#B" x="80" y="0"/>
+        <use xlink:href="#N" x="120" y="0"/>
+        <use xlink:href="#R" x="160" y="0"/>
+        <use xlink:href="#P" x="0" y="40"/>
+        <use xlink:href="#P" x="40" y="40"/>
+        <use xlink:href="#P" x="80" y="40"/>
+        <use xlink:href="#P" x="120" y="80"/>
+      </g>
+      <g class="white">
+        <use xlink:href="#P" x="0" y="160"/>
+        <use xlink:href="#P" x="40" y="160"/>
+        <use xlink:href="#P" x="80" y="160"/>
+        <use xlink:href="#P" x="120" y="160"/>
+        <use xlink:href="#Q" x="160" y="160"/>
+        <use xlink:href="#R" x="0" y="200"/>
+        <use xlink:href="#N" x="40" y="200"/>
+        <use xlink:href="#B" x="80" y="200"/>
+        <use xlink:href="#K" x="160" y="200"/>
+      </g>
+    </g>
+  </g>
+</svg>
