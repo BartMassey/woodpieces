@@ -16,17 +16,16 @@
       with `zstd` into the `.tb` files that `--tablebase DIR`
       expects. See the
       [distribution plan](endgame/distribution.md).
-- [ ] If revisiting table I/O, compare positioned reads
-      with seek plus read. Include cold starts as well as
-      the warm filesystem cache used in the first trials.
-- [ ] Later, explore a custom tablebase encoding with
-      independently decodable blocks and a block index.
-      Compare its size including the index with whole-file
-      zstd, and its lookup cost with one-byte mmap probes.
-- [ ] Before building larger tables, profile peak memory per
-      active pair and time spent waiting for dependencies.
-      Check whether to budget jobs by memory or parallelize
-      work within a large pair.
+
+### Deferred indefinitely
+
+- Explore a custom tablebase encoding with independently
+  decodable blocks and a block index. Compare its size
+  including the index with whole-file zstd, and its lookup
+  cost with one-byte mmap probes.
+- For larger tables, profile peak memory per active pair
+  and time spent waiting for dependencies. Check whether to
+  budget jobs by memory or parallelize work within a pair.
 
 ## Other follow-ups
 
@@ -51,14 +50,22 @@
       separately from reentry through transpositions.
       Compare coverage by first move and by ply. Try
       separate first-move budgets for UCT.
-- [ ] Try the classroom approach. Run deep full-window
-      alpha-beta from the initial position with a large
-      [transposition table](ttable.md). Save it and preload
-      it for play. Measure the search time it saves.
-- [ ] Try reconstructing a book graph from the saved table.
-      Search through missing interior nodes to reconnect
-      surviving entries. Distinguish bounds from exact
-      scores when deriving move recommendations.
+- [x] Try the classroom approach. Preload the surviving
+      [transposition table](ttable.md) entries from one
+      full-window alpha-beta search. In D10 replays after
+      plies 3–8, with deeper bounds allowed, D16 saved
+      3% of nodes on IMCS games and 7% on self-play with
+      1.5 GiB. With 24 GiB it saved 27% and 28%. Savings
+      fell to 2% by ply seven. These runs used estimated
+      mobility before the switch to exact counts.
+- [ ] Record a graph during search. Start with a single
+      D10 search. Keep positive-depth positions, edges,
+      and bounds even when table entries are replaced.
+      Measure memory, overhead and completeness before
+      scheduling further searches.
+- [ ] Try both expanding the frontier and deepening interior
+      positions. Measure coverage of conventional play
+      and discovery of moves that change a deep evaluation.
 - [ ] Compare coverage and move quality at matched budgets.
       Check disputed recommendations with deeper searches.
       Use the results to choose a weekend build.

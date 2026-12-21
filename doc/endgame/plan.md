@@ -280,9 +280,9 @@ taking up to 53 plies.
 
 ## Follow-up after the opening book
 
-* Discuss tablebase compression and lookup time in search.
-* Check how much parallelism tablebase construction uses
-  and where it could benefit from more cores.
+The [project checklist](../pending.md#endgame-tablebases)
+records the results of the compression, lookup and
+construction parallelism checks.
 
 ## Known Related Issue
 
