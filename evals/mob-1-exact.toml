@@ -1,7 +1,5 @@
-# mob-1.toml, counting legal moves exactly at the leaves of
-# the search rather than estimating them from the parent
-# and grandparent positions. Material values of the pieces,
-# in pawns.
+# Retained for older command lines. With exact mobility
+# throughout the engine this is identical to mob-1.toml.
 [pieces]
 pawn = 1.0
 knight = 2.41
@@ -14,4 +12,3 @@ advanced = 1.0
 
 [mobility]
 moves = 0.1
-exact = true

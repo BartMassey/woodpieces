@@ -64,25 +64,15 @@ pub enum Probe {
 pub struct SearchContext {
     depth: u8,
     plies_left: u8,
-    parent_moves: Option<u16>,
 }
 
 impl SearchContext {
     /// The game always ends within MAX_PLIES, even if the
     /// caller requested a longer search.
-    pub fn new(posn: &Posn, depth: usize, eval: &Eval, parent_moves: Option<usize>) -> Self {
-        // One ply above a leaf, estimated mobility still
-        // uses the parent's move count. At greater depths
-        // both counts come from within this search.
-        let parent_moves = if depth == 1 && eval.estimates_mobility() {
-            parent_moves.map(|n| u16::try_from(n).expect("too many legal moves"))
-        } else {
-            None
-        };
+    pub fn new(posn: &Posn, depth: usize) -> Self {
         Self {
             depth: depth.min(usize::from(MAX_PLIES)) as u8,
             plies_left: plies_left(posn),
-            parent_moves,
         }
     }
 }
@@ -210,7 +200,7 @@ impl TTable {
                 return;
             }
             // Only combine bounds on the same evaluation.
-            // A new horizon, clock or estimate starts over.
+            // A new horizon or game clock starts over.
             if entry.context == context {
                 if entry.conflicts(value, bound) {
                     self.conflicts += 1;
@@ -295,7 +285,6 @@ mod tests {
         SearchContext {
             depth: depth.try_into().unwrap(),
             plies_left: MAX_PLIES,
-            parent_moves: None,
         }
     }
 
@@ -508,29 +497,30 @@ mod tests {
     }
 
     #[test]
-    fn one_ply_mobility_depends_on_the_parent() {
+    fn one_ply_scores_survive_transpositions() {
+        // The parents of these two lines have different
+        // mobilities. The resulting position has the same
+        // leaf scores whichever path we took to get there.
+        let play = |line: &str| {
+            let mut pos = Posn::initial();
+            let mut parent_moves = 0;
+            for text in line.split_whitespace() {
+                parent_moves = pos.movegen().len();
+                let m = pos.parse_move(text).unwrap();
+                assert!(pos.make_move(&m).0.is_none());
+            }
+            (pos, parent_moves)
+        };
+        let (a, count_a) = play("a2-a3 a5-a4 c2-c3 c5-c4");
+        let (b, count_b) = play("a2-a3 c5-c4 c2-c3 a5-a4");
+        assert_ne!(count_a, count_b);
+        assert!(a == b);
         let mut table = small_table();
-        let posn = Posn::initial();
-        let parent = |n| SearchContext::new(&posn, 1, &Eval::default(), Some(n));
-        assert_eq!(
-            SearchContext::new(&posn, 2, &Eval::default(), Some(7)),
-            context(2)
-        );
-        assert_eq!(
-            SearchContext::new(&posn, 1, &Eval::ORIGINAL, Some(7)),
-            context(1)
-        );
         let value = Playing(10);
-        table.insert(0, value, Exact, parent(7));
-        assert_eq!(table.guess(0), Some(value));
-        assert_eq!(table.lookup(0, OPEN, parent(7)), Cutoff(value));
-        assert_eq!(table.lookup(0, OPEN, parent(8)), Window(Loss(0), Win(0)));
-        assert_eq!(table.lookup(0, OPEN, context(1)), Window(Loss(0), Win(0)));
-        table.insert(0, value, Upper, parent(8));
-        assert_eq!(table.lookup(0, OPEN, parent(8)), Window(Loss(0), value));
-        table.insert(0, value, Lower, parent(9));
-        assert_eq!(table.lookup(0, OPEN, parent(9)), Window(value, Win(0)));
-        table.insert(0, value, Exact, context(2));
-        assert_eq!(table.lookup(0, OPEN, parent(8)), Window(Loss(0), Win(0)));
+        table.insert(a.hash, value, Exact, SearchContext::new(&a, 1));
+        assert_eq!(
+            table.lookup(b.hash, OPEN, SearchContext::new(&b, 1)),
+            Cutoff(value)
+        );
     }
 }

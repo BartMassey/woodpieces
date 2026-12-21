@@ -381,16 +381,16 @@ impl Board {
         self.movegen(on_move).len()
     }
 
-    /// Visit captures and promotions, returning whether
-    /// there are any legal moves, quiet or otherwise.
-    pub(super) fn visit_tactical(&self, side: Color, visit: impl FnMut(Move)) -> bool {
+    /// Visit captures and promotions. Return the total
+    /// number of legal moves, including quiet ones.
+    pub(super) fn visit_tactical(&self, side: Color, visit: impl FnMut(Move)) -> usize {
         let moves = self.movegen(side);
-        let any = !moves.is_empty();
+        let count = moves.len();
         moves
             .into_iter()
             .filter(|m| self.changes_material(m))
             .for_each(visit);
-        any
+        count
     }
 
     /// Recaptures on an occupied enemy square.

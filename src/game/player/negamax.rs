@@ -384,30 +384,18 @@ impl NegamaxPlayer {
         self.root_searches += 1;
         killers.resize_with(depth.min(usize::from(MAX_PLIES)), Killers::default);
         let score = self.eval.material(&posn.board, posn.on_move);
-        self.search(
-            posn,
-            depth,
-            window,
-            score,
-            (None, None),
-            (killers, previous),
-        )
+        self.search(posn, depth, window, score, (killers, previous))
     }
 
     /// The search behind `negamax()`. `score` is the
     /// material value of `posn` for the side on move, kept up
-    /// to date move by move. `mobility` estimates the number
-    /// of legal moves of the side on move and of its
-    /// opponent, from the moves generated at the grandparent
-    /// and parent positions, where there were such
-    /// positions: see `Eval::evaluate()`.
+    /// to date move by move. Mobility is counted at the leaf.
     fn search(
         &mut self,
         posn: &mut Posn,
         depth: usize,
         (alpha, beta): (PosnValue, PosnValue),
         score: i32,
-        mobility: (Option<usize>, Option<usize>),
         (killers, previous): (&mut [Killers], Option<&Move>),
     ) -> NegamaxResult {
         if unsafe { CHECK_INCREMENTAL_EVAL } {
@@ -447,9 +435,9 @@ impl NegamaxPlayer {
         // Depth prune.
         if depth == 0 {
             assert!(!top_level);
-            return NegamaxValue(self.eval.evaluate(posn, score, mobility));
+            return NegamaxValue(self.eval.evaluate(posn, score));
         };
-        let context = SearchContext::new(posn, depth, &self.eval, mobility.1);
+        let context = SearchContext::new(posn, depth);
         // The root must find a move, which the table does
         // not store. Elsewhere a hit may settle the search
         // or just narrow the window. Classify the result
@@ -509,8 +497,7 @@ impl NegamaxPlayer {
         };
         // Generate the moves, losing if there aren't any.
         let mut moves = posn.movegen();
-        let nmoves = moves.len();
-        if nmoves == 0 {
+        if moves.is_empty() {
             if let Some(ref mut ttable) = self.ttable {
                 ttable.insert(posn.hash, Loss(0), Exact, context)
             };
@@ -567,15 +554,7 @@ impl NegamaxPlayer {
                     // the best move so far matters.
                     let floor = max(move_alpha, best_value);
                     let window = (move_beta.negate(), floor.negate());
-                    let child_mobility = (mobility.1, Some(nmoves));
-                    let v_opp = self.search(
-                        posn,
-                        depth - 1,
-                        window,
-                        child_score,
-                        child_mobility,
-                        (below, None),
-                    );
+                    let v_opp = self.search(posn, depth - 1, window, child_score, (below, None));
                     match v_opp {
                         NegamaxValue(v) => v.negate(),
                         NegamaxTimeout => {

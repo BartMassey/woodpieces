@@ -108,17 +108,19 @@ fn opening(line: &str) -> Posn {
     posn
 }
 
-fn weights(exact: bool) -> Eval {
-    let file = include_str!("../../../../evals/see.toml");
-    file.replace("[mobility]", &format!("[mobility]\nexact = {exact}"))
-        .parse()
-        .unwrap()
+/// Exercise both routes to the mover's exact count.
+fn weights() -> [Eval; 2] {
+    [
+        include_str!("../../../../evals/mob-1.toml")
+            .parse()
+            .unwrap(),
+        include_str!("../../../../evals/see.toml").parse().unwrap(),
+    ]
 }
 
 #[test]
 fn different_horizons() {
-    for exact in [false, true] {
-        let eval = weights(exact);
+    for eval in weights() {
         let mut mid = opening("d2-d3 c5-c4 b1-a3 c4-d3 d1-d3 e5-e4 d3-b3");
         compare(&mut mid, eval, 3, None);
         // Each knight can return to the starting square.
@@ -151,8 +153,7 @@ fn terminal_values_and_zero() {
 #[ignore = "full opening suite, run in release mode"]
 fn all_search_starts() {
     let starts = include_str!("../../../../testing/starts-1.txt");
-    for exact in [false, true] {
-        let eval = weights(exact);
+    for eval in weights() {
         for line in starts.lines() {
             compare(&mut opening(line), eval, 3, None);
         }

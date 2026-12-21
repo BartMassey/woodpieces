@@ -19,9 +19,9 @@ when several moves tie. Each driver runs without a table,
 with an empty table, and with a table populated by searches
 at different depths.
 
-To run all 400 starts with estimated and exact mobility
-on both board implementations, use these commands from the
-project root.
+To run all 400 starts with exact mobility, with and
+without SEE, on both board implementations, run these
+commands from the project root.
 
     cargo test --release --bin woodpieces all_search_starts \
         -- --ignored

@@ -129,6 +129,13 @@ to the trace. Use a fresh trace for each time control.
 
 ## Positional Evaluation
 
+Under `[mobility]`, `moves` sets the value in pawns of
+each extra legal move available to the side on move.
+The engine counts both sides' moves at the leaf. When
+static exchange evaluation is enabled, the same pass
+counts the mover's options and finds tactical moves.
+Remove the obsolete `exact` key from older weights files.
+
 The optional weights under `[position]` default to zero.
 
 * `center` adds a flat bonus in pawns for each non-king

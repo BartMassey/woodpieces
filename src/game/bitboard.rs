@@ -357,14 +357,14 @@ impl Board {
         }
     }
 
-    /// Visit legal moves, optionally emitting only captures
-    /// and promotions. Report whether *any* legal move exists
-    /// so that a quiet position is distinct from a loss.
-    fn visit_moves(&self, side: Color, tactical_only: bool, mut visit: impl FnMut(Move)) -> bool {
-        let mut any = false;
+    /// Count all legal moves, optionally visiting only captures
+    /// and promotions. Count each piece's destinations before
+    /// filtering so SEE can also supply the mover's mobility.
+    fn visit_moves(&self, side: Color, tactical_only: bool, mut visit: impl FnMut(Move)) -> usize {
+        let mut count = 0;
         let theirs = self.colors[side.opponent() as usize];
         self.destinations(side, Scan::Moves, |moving, from, mut targets| {
-            any |= targets != 0;
+            count += targets.count_ones() as usize;
             if tactical_only {
                 // Keep non-capturing promotions as well as captures.
                 let penultimate = if side == White { NROWS - 2 } else { 1 };
@@ -383,7 +383,7 @@ impl Board {
                 });
             }
         });
-        any
+        count
     }
 
     /// Generate all legal moves.
@@ -394,8 +394,8 @@ impl Board {
     }
 
     /// Visit captures and promotions without building a list.
-    /// Return whether any move is possible, quiet or otherwise.
-    pub(super) fn visit_tactical(&self, side: Color, visit: impl FnMut(Move)) -> bool {
+    /// Return the total number of legal moves, including quiet ones.
+    pub(super) fn visit_tactical(&self, side: Color, visit: impl FnMut(Move)) -> usize {
         self.visit_moves(side, true, visit)
     }
 

@@ -188,10 +188,6 @@ impl Weight {
 /// moves = 0.0
 /// ```
 ///
-/// The `[mobility]` section may also give `exact = true`, to
-/// count the legal moves at each leaf of the search rather
-/// than estimate them: see `evaluate()`.
-///
 /// Optional `[opening]` weights `pawn` and `moves` apply with
 /// 20 pieces. Both taper linearly to their ordinary values
 /// at 12 pieces, counting kings.
@@ -236,9 +232,6 @@ pub struct Eval {
     mobility: Centipawns,
     /// Pawn and mobility weights on a full board.
     opening: Option<Opening<Centipawns>>,
-    /// Count legal moves at search leaves rather than
-    /// estimate them.
-    exact_mobility: bool,
     /// Order tied moves algebraically and disable shuffling.
     pub deterministic: bool,
     /// Guess from the last iteration of the same parity
@@ -328,14 +321,12 @@ impl Default for SearchSettings {
 #[serde(deny_unknown_fields, default)]
 struct MobilityValues {
     moves: f64,
-    exact: bool,
 }
 
 impl Default for MobilityValues {
     fn default() -> Self {
         MobilityValues {
             moves: f64::from(Eval::DEFAULT.mobility) / 100.0,
-            exact: Eval::DEFAULT.exact_mobility,
         }
     }
 }
@@ -415,7 +406,6 @@ impl FromStr for Eval {
                 }),
                 None => None,
             },
-            exact_mobility: mobility.exact,
             deterministic: search.deterministic,
             mtdf_two_plies: search.mtdf_two_plies,
             late_moves: search.late_moves,
@@ -435,7 +425,6 @@ impl Eval {
         see: Weight(0),
         mobility: 0,
         opening: None,
-        exact_mobility: false,
         deterministic: false,
         mtdf_two_plies: false,
         late_moves: 0,
@@ -581,37 +570,21 @@ impl Eval {
 
     /// Try each initial capture or promotion. Only the
     /// subsequent exchanges are restricted to one square.
-    /// None means no legal move, zero means no gain.
-    fn best_exchange(&self, board: &Board, side: Color) -> Option<i32> {
+    /// Return the best gain and the number of legal moves.
+    /// A zero gain can mean a quiet position. Only a zero
+    /// move count means the mover has lost.
+    fn best_exchange(&self, board: &Board, side: Color) -> (i32, usize) {
         let mut best = 0;
-        let any = board.visit_tactical(side, |m| {
+        let moves = board.visit_tactical(side, |m| {
             best = self.exchange_gain(board, side, &m, best);
         });
-        any.then_some(best)
+        (best, moves)
     }
 
-    /// Whether a leaf score can depend on move counts
-    /// inherited from earlier positions.
-    pub fn estimates_mobility(&self) -> bool {
-        !self.exact_mobility && (self.mobility != 0 || self.opening.is_some_and(|w| w.moves != 0))
-    }
-
-    /// Score a leaf for the side on move. Add mobility and
-    /// tactical bonuses to the material and square bonuses
+    /// Score a leaf for the side on move. Add exact mobility
+    /// and tactical bonuses to the material and square bonuses
     /// already kept up to date by the search.
-    ///
-    /// `estimates` are the numbers of legal moves of the side
-    /// on move and of its opponent, if known, as a search
-    /// knows them from the positions two plies and one ply
-    /// before. Unless mobility is exact, they stand in for
-    /// the counts in this position, which are generated only
-    /// when not known: each costs a move generation.
-    pub fn evaluate(
-        &self,
-        posn: &Posn,
-        material: i32,
-        estimates: (Option<usize>, Option<usize>),
-    ) -> PosnValue {
+    pub fn evaluate(&self, posn: &Posn, material: i32) -> PosnValue {
         // Search keeps the ordinary material sum incrementally.
         // A capture can change the value of *every* remaining
         // pawn. Correct the pawn balance once at the leaf and
@@ -627,28 +600,38 @@ impl Eval {
             let mut leaf = *self;
             leaf.piece_values[Pawn as usize] = weights.pawn;
             leaf.mobility = weights.moves;
-            return leaf.score_leaf(posn, material + correction, estimates);
+            return leaf.score_leaf(posn, material + correction);
         }
-        self.score_leaf(posn, material, estimates)
+        self.score_leaf(posn, material)
     }
 
     /// Evaluate with the phase and material already resolved.
-    fn score_leaf(
-        &self,
-        posn: &Posn,
-        material: i32,
-        estimates: (Option<usize>, Option<usize>),
-    ) -> PosnValue {
+    fn score_leaf(&self, posn: &Posn, material: i32) -> PosnValue {
         let board = &posn.board;
         let on_move = posn.on_move;
         let mut value = material;
+        // SEE visits every moving piece to find captures and
+        // promotions. Save the count for mobility so we only
+        // need a separate scan for the opponent.
+        let own_moves = if self.see != Weight(0) {
+            let (gain, moves) = self.best_exchange(board, on_move);
+            if moves == 0 {
+                return Loss(0);
+            }
+            if gain == i32::MAX {
+                return Win(1);
+            }
+            if on_move == Black && posn.move_num >= GAME_LENGTH {
+                return Draw;
+            }
+            value += self.see.apply(gain);
+            Some(moves)
+        } else {
+            None
+        };
         if self.mobility != 0 {
-            let count = |estimate: Option<usize>, color: Color| match estimate {
-                Some(n) if !self.exact_mobility => n,
-                _ => board.move_count(color),
-            };
-            let own = count(estimates.0, on_move) as i32;
-            let theirs = count(estimates.1, on_move.opponent()) as i32;
+            let own = own_moves.unwrap_or_else(|| board.move_count(on_move)) as i32;
+            let theirs = board.move_count(on_move.opponent()) as i32;
             value += i32::from(self.mobility) * (own - theirs);
         }
         if self.hanging != Weight(0) {
@@ -659,21 +642,6 @@ impl Eval {
                 .map(|piece| self.piece_value(piece))
                 .fold(0, i32::max);
             value += self.hanging.apply(best);
-        }
-        if self.see != Weight(0) {
-            // Only the mover can start an exchange now.
-            // We may save a threatened piece before the
-            // opponent has a chance to take it.
-            let Some(gain) = self.best_exchange(board, on_move) else {
-                return Loss(0);
-            };
-            if gain == i32::MAX {
-                return Win(1);
-            }
-            if on_move == Black && posn.move_num >= GAME_LENGTH {
-                return Draw;
-            }
-            value += self.see.apply(gain);
         }
         // Keep even extreme custom evaluations negatable.
         // Only the final score is limited, never a move delta.
@@ -822,8 +790,6 @@ fn weights_file_errors() {
     let mobile: Eval = good.replace("moves = 0.0", "moves = 0.25").parse().unwrap();
     assert_eq!(mobile.mobility, 25);
     assert!(good.replace("moves =", "move =").parse::<Eval>().is_err());
-    let exact: Eval = format!("{}exact = true\n", good).parse().unwrap();
-    assert!(exact.exact_mobility);
     assert!(!mobile.deterministic);
     let ordered: Eval = format!("{good}\n[search]\ndeterministic = true\n")
         .parse()
@@ -884,13 +850,15 @@ fn opening_taper() {
     let mut reference = base;
     reference.piece_values[Pawn as usize] = 89;
     reference.mobility = 6;
-    assert_eq!(reference.best_exchange(&board, White), Some(89));
+    assert_eq!(
+        reference.best_exchange(&board, White),
+        (89, board.move_count(White))
+    );
     let mut posn = Posn::new(White, 1, &board);
     let mut material = eval.material(&posn.board, White);
-    let estimates = (Some(11), Some(9));
     assert_eq!(
-        eval.evaluate(&posn, material, estimates),
-        reference.evaluate(&posn, reference.material(&posn.board, White), estimates)
+        eval.evaluate(&posn, material),
+        reference.evaluate(&posn, reference.material(&posn.board, White))
     );
     let m = posn.parse_move("b2-c3").unwrap();
     let (_, undo) = posn.make_move(&m);
@@ -898,8 +866,8 @@ fn opening_taper() {
     reference.piece_values[Pawn as usize] = 91;
     reference.mobility = 7;
     assert_eq!(
-        eval.evaluate(&posn, material, estimates),
-        reference.evaluate(&posn, reference.material(&posn.board, Black), estimates)
+        eval.evaluate(&posn, material),
+        reference.evaluate(&posn, reference.material(&posn.board, Black))
     );
 }
 
@@ -916,7 +884,7 @@ fn rounding_and_score_limits() {
 
     let eval = Eval::ORIGINAL;
     let posn = Posn::initial();
-    let score = |material| eval.evaluate(&posn, material, (None, None));
+    let score = |material| eval.evaluate(&posn, material);
     assert_eq!(score(40_000), Playing(Centipawns::MAX));
     assert_eq!(score(-40_000).negate(), score(40_000));
 }
@@ -945,9 +913,7 @@ fn best_hanging_capture() {
         .parse()
         .unwrap();
     assert_eq!(board.hanging(White).count(), 2);
-    let bonus = |eval: &Eval, board: &Board, side| {
-        eval.evaluate(&Posn::new(side, 1, board), 0, (None, None))
-    };
+    let bonus = |eval: &Eval, board: &Board, side| eval.evaluate(&Posn::new(side, 1, board), 0);
     assert_eq!(bonus(&eval, &board, White), Playing(151));
     assert_eq!(bonus(&eval, &board.flip(), Black), Playing(151));
     // The choice follows the configured values, even when
@@ -958,12 +924,13 @@ fn best_hanging_capture() {
 
 #[test]
 fn hanging_requires_attack_and_no_defense() {
-    let eval: Eval = include_str!("../../evals/center-hanging.toml")
+    let mut eval: Eval = include_str!("../../evals/center-hanging.toml")
         .parse()
         .unwrap();
+    eval.mobility = 0;
     let bonus = |rows: &str| {
         let board: Board = rows.parse().unwrap();
-        eval.evaluate(&Posn::new(White, 1, &board), 0, (Some(0), Some(0)))
+        eval.evaluate(&Posn::new(White, 1, &board), 0)
     };
     // A loose queen. Neither a pawn push nor the extra
     // orthogonal bishop step is an attack.
@@ -999,19 +966,19 @@ fn hanging_requires_attack_and_no_defense() {
 
 #[test]
 fn only_the_mover_gets_the_best_exchange() {
-    let eval: Eval = include_str!("../../evals/see.toml").parse().unwrap();
+    let mut eval: Eval = include_str!("../../evals/see.toml").parse().unwrap();
     let mut baseline: Eval = include_str!("../../evals/mob-1.toml").parse().unwrap();
     assert_eq!(baseline.see, Weight(0));
     baseline.see = Weight(1000);
     assert_eq!(eval, baseline);
+    eval.mobility = 0;
 
     // White can take either a pawn or a knight. Black can
     // take the white pawn. Only count the mover's best gain.
     let board: Board = "....k\n.....\n.p.n.\n..P..\n...R.\nK....\n"
         .parse()
         .unwrap();
-    let bonus =
-        |side, board: &Board| eval.evaluate(&Posn::new(side, 1, board), 0, (Some(0), Some(0)));
+    let bonus = |side, board: &Board| eval.evaluate(&Posn::new(side, 1, board), 0);
     assert_eq!(bonus(White, &board), Playing(241));
     assert_eq!(bonus(Black, &board), Playing(100));
     assert_eq!(bonus(Black, &board.flip()), Playing(241));
@@ -1025,10 +992,37 @@ fn only_the_mover_gets_the_best_exchange() {
 }
 
 #[test]
+fn mobility_matches_move_generation_with_and_without_see() {
+    // Include overlapping destinations, a bishop's quiet
+    // step, and both quiet and capturing promotions.
+    for rows in [
+        "....k\n.....\n.p.n.\n..P..\n...R.\nK....\n",
+        "...k.\n.....\n.....\n.B...\n.....\nK....\n",
+        "k..n.\n....P\n.....\n.....\n.....\nK....\n",
+    ] {
+        let board: Board = rows.parse().unwrap();
+        for side in [White, Black] {
+            let posn = Posn::new(side, 1, &board);
+            let own = board.movegen(side).len();
+            let theirs = board.movegen(side.opponent()).len();
+            let mut eval = Eval::ORIGINAL;
+            let (gain, count) = eval.best_exchange(&board, side);
+            assert_eq!(count, own);
+            assert_ne!(gain, i32::MAX);
+            eval.mobility = 10;
+            let mobility = 10 * (own as i32 - theirs as i32);
+            assert_eq!(eval.evaluate(&posn, 0), Playing(mobility as i16));
+            eval.see = Weight(1000);
+            assert_eq!(eval.evaluate(&posn, 0), Playing((mobility + gain) as i16));
+        }
+    }
+}
+
+#[test]
 fn exchange_leaf_results() {
     let mut eval = Eval::ORIGINAL;
     eval.see = Weight(1000);
-    let score = |text: &str| eval.evaluate(&text.parse().unwrap(), 0, (None, None));
+    let score = |text: &str| eval.evaluate(&text.parse().unwrap(), 0);
     // A quiet promotion gains the difference in piece values.
     assert_eq!(
         score("1 W\nk....\n....P\n.....\n.....\n.....\nK....\n"),

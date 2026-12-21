@@ -24,18 +24,17 @@ these logical fields.
 | `upper` | `Option<PosnValue>` | Least upper bound |
 | `context` | `SearchContext` | Conditions on the bounds |
 
-`SearchContext` contains three fields.
+`SearchContext` contains two fields.
 
 | Field | Type | Meaning |
 |---|---|---|
 | `depth` | `u8` | Remaining search depth, capped at 80 |
 | `plies_left` | `u8` | Plies before the move-40 limit |
-| `parent_moves` | `Option<u16>` | Parent move count if needed |
 
-At depth one, estimated mobility can depend on the move
-count inherited from the parent. Otherwise `parent_moves`
-is absent. Evaluation settings belong to the player and
-must remain consistent while reusing the table.
+The evaluator counts legal moves in the leaf position.
+No move counts from earlier positions enter a cached
+score. Keep the evaluation settings fixed while reusing
+the table.
 
 The current build uses 24 bytes per slot including the
 empty indicator. This gives 96 MiB at N = 22 for play and
