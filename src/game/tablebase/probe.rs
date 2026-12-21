@@ -7,18 +7,15 @@
 
 //! Looking up positions directly in table files on disk.
 //!
-//! A game reaches only a tiny part of any table, so tables
-//! are not loaded. Each lookup reads the one byte holding
-//! its position's value from the table file, and recent
-//! results are kept in a least-recently-used cache.
+//! A game touches only a small part of each table. Read
+//! one byte per new position and keep it for the lifetime
+//! of the open table. Each file has its own tree, so the
+//! position index alone identifies a cached byte.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, btree_map::Entry};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
-use std::num::NonZeroUsize;
 use std::path::Path;
-
-use lru::LruCache;
 
 use super::index::TableIndex;
 use super::*;
@@ -26,6 +23,7 @@ use super::*;
 /// An open table file.
 struct TableFile {
     file: File,
+    bytes: BTreeMap<u32, u8>,
     index: TableIndex,
     /// Byte offset of the first value: the header length.
     offset: u64,
@@ -59,6 +57,7 @@ impl TableFile {
         }
         Ok(TableFile {
             file,
+            bytes: BTreeMap::new(),
             index,
             offset: header.len() as u64,
         })
@@ -66,11 +65,21 @@ impl TableFile {
 
     /// Read the value stored at the given index.
     fn read(&mut self, index: usize) -> Result<PosnValue, TableFileError> {
-        let mut code = [0];
-        self.file
-            .seek(SeekFrom::Start(self.offset + index as u64))?;
-        self.file.read_exact(&mut code)?;
-        Ok(decode_value(code[0])?.unwrap_or(Draw))
+        // Even the largest six-piece table fits in 32 bits.
+        let index = u32::try_from(index).map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidData, "table index exceeds 32 bits")
+        })?;
+        let code = match self.bytes.entry(index) {
+            Entry::Occupied(e) => *e.get(),
+            Entry::Vacant(e) => {
+                let mut code = [0];
+                self.file
+                    .seek(SeekFrom::Start(self.offset + u64::from(index)))?;
+                self.file.read_exact(&mut code)?;
+                *e.insert(code[0])
+            }
+        };
+        Ok(decode_value(code)?.unwrap_or(Draw))
     }
 }
 
@@ -81,17 +90,13 @@ pub struct DiskTablebase {
     files: HashMap<Material, TableFile>,
     /// The most pieces in any table.
     max_pieces: usize,
-    /// Recently looked-up values, keyed by material and
-    /// position index.
-    cache: LruCache<(Material, usize), PosnValue>,
 }
 
 impl DiskTablebase {
     /// Open every table file in `dir`, checking each one's
-    /// header and length, and cache up to `cache_entries`
-    /// recently looked-up values. Files are named for their
+    /// header and length. Files are named for their
     /// material, such as `KQk.tb`.
-    pub fn open(dir: impl AsRef<Path>, cache_entries: usize) -> Result<Self, TableFileError> {
+    pub fn open(dir: impl AsRef<Path>) -> Result<Self, TableFileError> {
         let mut files = HashMap::new();
         let mut max_pieces = 0;
         for entry in fs::read_dir(dir)? {
@@ -109,12 +114,8 @@ impl DiskTablebase {
             files.insert(material, TableFile::open(material, &path)?);
             max_pieces = max_pieces.max(material.total());
         }
-        let capacity = NonZeroUsize::new(cache_entries).expect("tablebase cache must be nonempty");
-        Ok(DiskTablebase {
-            files,
-            max_pieces,
-            cache: LruCache::new(capacity),
-        })
+
+        Ok(DiskTablebase { files, max_pieces })
     }
 
     /// Number of tables.
@@ -144,12 +145,7 @@ impl DiskTablebase {
             return Ok(None);
         };
         let index = table.index.index(&board);
-        if let Some(&value) = self.cache.get(&(material, index)) {
-            return Ok(Some(value));
-        }
-        let value = table.read(index)?;
-        self.cache.put((material, index), value);
-        Ok(Some(value))
+        Ok(Some(table.read(index)?))
     }
 
     /// Value of the given position in a game, for the side

@@ -7,15 +7,22 @@
 - [x] Check construction parallelism. Each worker solves a
       material class and its color flip together. Workers
       share read-only dependencies through `Arc`.
-- [ ] Benchmark lazy access during play. Compare seek plus
-      one-byte read, positioned reads, read-only mmap with
-      and without the LRU, and on-demand zstd decompression
-      of relevant tables or blocks. Measure cold starts,
-      warm probes, search speed and memory across games.
-      Look for a safe Rust mapping API first.
-- [ ] Decide whether to keep tables compressed during play
-      or decompress once on installation. See the
+- [x] Compare one-byte reads, read-only mmap and on-demand
+      decompression of whole tables. Use uncompressed files
+      during play and cache each byte read in a B-tree
+      per table.
+- [ ] When setting up opening book and tablebase distribution,
+      document how to decompress downloaded `.tb.zst` files
+      with `zstd` into the `.tb` files that `--tablebase DIR`
+      expects. See the
       [distribution plan](endgame/distribution.md).
+- [ ] If revisiting table I/O, compare positioned reads
+      with seek plus read. Include cold starts as well as
+      the warm filesystem cache used in the first trials.
+- [ ] Later, explore a custom tablebase encoding with
+      independently decodable blocks and a block index.
+      Compare its size including the index with whole-file
+      zstd, and its lookup cost with one-byte mmap probes.
 - [ ] Before building larger tables, profile peak memory per
       active pair and time spent waiting for dependencies.
       Check whether to budget jobs by memory or parallelize
@@ -23,10 +30,8 @@
 
 ## Other follow-ups
 
-- [ ] **After both tablebase checks**, review attribution
-      and acknowledgments in the project README. Include the
-      opening guide and check the credits for the project
-      as a whole.
+- [x] Review attribution and acknowledgments in the project
+      README, including the opening guide.
 - [ ] Before competitive play, check whether Wood Pieces can
       think on the opponent's time (pondering). Keep it off
       for the current experiments.

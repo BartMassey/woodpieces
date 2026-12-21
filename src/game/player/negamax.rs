@@ -866,7 +866,7 @@ mod tests {
         let krk: Material = "KRk".parse().unwrap();
         let mut built = Tablebase::with_dir(&dir);
         built.build(krk).unwrap();
-        let disk = DiskTablebase::open(&dir, 1000).unwrap();
+        let disk = DiskTablebase::open(&dir).unwrap();
         let tablebase: SharedTablebase = Rc::new(RefCell::new(disk));
 
         // Find a won position of middling length.

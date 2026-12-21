@@ -23,9 +23,6 @@ use std::process::exit;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-/// Number of endgame table values to cache.
-const TABLEBASE_CACHE_ENTRIES: usize = 1 << 20;
-
 /// Play a game, displaying progress. Return the game
 /// result.
 fn play_game(
@@ -416,7 +413,7 @@ fn run() -> anyhow::Result<()> {
     // Open the endgame tables if asked for.
     let tablebase = match matches.opt_str("tablebase") {
         Some(dir) => {
-            let tablebase = DiskTablebase::open(&dir, TABLEBASE_CACHE_ENTRIES)
+            let tablebase = DiskTablebase::open(&dir)
                 .with_context(|| format!("could not open endgame tables in {}", dir))?;
             Some(Rc::new(RefCell::new(tablebase)))
         }

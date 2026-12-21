@@ -712,7 +712,7 @@ fn run_traces(
     let positions: Vec<&GamePosition> = chosen.iter().flatten().map(|(p, _)| p).collect();
     let tables = match tablebase {
         Some(dir) => Some(
-            DiskTablebase::open(dir, 1 << 16)
+            DiskTablebase::open(dir)
                 .with_context(|| format!("could not open endgame tables in {}", dir.display()))?,
         ),
         None => None,

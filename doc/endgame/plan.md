@@ -77,10 +77,11 @@ and speed until size and speed become the problem.
 
 * **Look tables up on disk.** A game touches only a tiny
   part of any table, so the engine does not load tables.
-  It reads single value bytes straight from the table
-  files, keeping recent results in an LRU cache. Files are
-  read rather than memory-mapped, because mapping needs
-  `unsafe` code.
+  On the first lookup of a position, the engine reads
+  one byte from the uncompressed table file. Each open
+  file keeps a B-tree of these bytes keyed by position
+  index. The tree retains every entry until the file
+  is closed.
 
 ## The Solver
 

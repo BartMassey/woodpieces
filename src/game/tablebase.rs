@@ -1156,11 +1156,9 @@ mod tests {
             assert!(l.loaded);
             assert!(s.codes == l.codes);
         }
-        // Looking values up on disk must agree with the
-        // table in memory. The cache is small so that it
-        // evicts, and every position is looked up twice so
-        // that some come from the cache.
-        let mut disk = DiskTablebase::open(&dir, 100).unwrap();
+        // Compare both first reads and cached lookups
+        // against the solved tables for both colors.
+        let mut disk = DiskTablebase::open(&dir).unwrap();
         assert_eq!((disk.ntables(), disk.max_pieces()), (5, 3));
         let table = saved.table(m).unwrap();
         for _ in 0..2 {
@@ -1186,6 +1184,14 @@ mod tests {
         let mut contents = fs::read(&path).unwrap();
         contents.pop();
         fs::write(&path, contents).unwrap();
+        // The open table must still have the missing
+        // byte in its cache. Reopening detects the damage.
+        let last = table.index.position(table.npositions() - 1);
+        assert!(disk.value(&last, White).unwrap() == saved.value(&last, White));
+        assert!(matches!(
+            DiskTablebase::open(&dir),
+            Err(ErrTableLength(_, _))
+        ));
         assert!(matches!(
             Tablebase::with_dir(&dir).build(m),
             Err(ErrTableLength(_, _))
