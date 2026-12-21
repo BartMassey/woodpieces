@@ -213,3 +213,65 @@ Will possibly be done:
 This program is licensed under the "MIT License".
 Please see the file COPYING in the source
 distribution of this software for license terms.
+
+## Acknowledgments
+
+[MiniChess] began in 2006 with a short course Bart Massey
+taught in Würzburg. At the end of each course the students
+entered their programs in a tournament. Bart thanks
+the students at Fachhochschule Würzburg-Schweinfurt and
+Portland State University whose ideas and hard work shaped
+the game we play today. You can try the same project with
+the [MiniChess HOWTO].
+
+Special thanks to Andreas Junghanns and Simon Niklaus for
+their help with MiniChess.
+
+Here are some of the people whose research went into
+Wood Pieces.
+
+* Donald Knuth and Ronald Moore analyzed [alpha-beta
+  pruning][ab]. Aske Plaat, Jonathan Schaeffer, Wim Pijls
+  and Arie de Bruin developed [MTD(f)][mtdf], which finds
+  the score by asking a series of yes-or-no questions.
+* Albert Zobrist's [hashing method][zobrist] lets us update
+  a position's key as we make and unmake moves. Ken Thompson
+  described how to [work backward from known results][retro]
+  to solve chess endgames.
+* Peter Österlund's [work on Texel][texel] inspired our
+  experiments fitting evaluation weights to game results.
+  We use Ralph Bradley and Milton Terry's [model of paired
+  comparisons][bt] to estimate player strengths.
+* David McAllester's [conspiracy numbers][cns] gave us both
+  a way to build our first opening book and an excuse to
+  name the openings after conspiracies. Thomas Lincke's
+  [work on opening books][lincke] suggested which lines
+  to explore next.
+
+Thanks to the contributors to the [Chessprogramming Wiki]
+for explaining so much of the craft and pointing us to
+the papers. The IMCS client borrows from [a Rust TCP client
+by squidpickles][tcp] on Code Review Stack Exchange.
+
+Bart developed Wood Pieces with help from Anthropic's
+Claude and OpenAI's Codex. Codex wrote [*Lot 49*][guide],
+our illustrated guide to MiniChess openings, and Bart
+edited it. Thanks to the [Montserrat] project authors for
+the typeface we use for moves. The guide's [references][sources]
+credit the chess writers, novelists and others who inspired it.
+
+[MiniChess]: https://wiki.cs.pdx.edu/minichess/
+[MiniChess HOWTO]: https://wiki.cs.pdx.edu/mc-howto/
+[ab]: https://doi.org/10.1016/0004-3702(75)90019-3
+[mtdf]: https://doi.org/10.1016/0004-3702(95)00126-3
+[zobrist]: https://research.cs.wisc.edu/techreports/1970/TR88.pdf
+[retro]: https://doi.org/10.3233/ICG-1986-9302
+[texel]: https://www.chessprogramming.org/Texel%27s_Tuning_Method
+[bt]: https://doi.org/10.2307/2334029
+[cns]: https://doi.org/10.1016/0004-3702(88)90019-7
+[lincke]: https://doi.org/10.3929/ethz-a-004442444
+[Chessprogramming Wiki]: https://www.chessprogramming.org/
+[tcp]: https://codereview.stackexchange.com/questions/110073/
+[guide]: doc/lot-49/src/index.md
+[Montserrat]: https://github.com/JulietaUla/Montserrat
+[sources]: doc/lot-49/src/sources.md
