@@ -55,6 +55,11 @@ fn main() -> Result<()> {
         "reply reference depth for --verify (required with it)",
         "N",
     );
+    opts.optflag(
+        "",
+        "graph",
+        "serial graph pilot (default D8, --rounds counts total decisions, default seed only)",
+    );
     opts.optflag("h", "help", "show this help");
     let args = opts.parse(std::env::args().skip(1))?;
     let usage = || opts.usage("Usage: build-book [options] DIRECTORY");
@@ -64,6 +69,30 @@ fn main() -> Result<()> {
     }
     ensure!(args.free.len() == 1, "{}", usage());
     let out = PathBuf::from(&args.free[0]);
+    if args.opt_present("graph") {
+        for option in [
+            "ttable",
+            "threads",
+            "extend-best",
+            "resume",
+            "verify",
+            "reference",
+        ] {
+            ensure!(
+                !args.opt_present(option),
+                "--{option} incompatible with --graph"
+            );
+        }
+        let depth = args.opt_get_default("depth", 8)?;
+        ensure!(
+            (2..=usize::from(MAX_PLIES)).contains(&depth),
+            "graph depth must be 2..={MAX_PLIES}"
+        );
+        let rounds = args.opt_get_default("rounds", 0)?;
+        let eval = Eval::load(args.opt_str("eval").as_deref().unwrap_or("evals/book.toml"))?;
+        std::fs::create_dir(&out).with_context(|| format!("creating {}", out.display()))?;
+        return Ok(book::graph::run(&out, eval, depth, rounds)?);
+    }
     let lg = args.opt_get_default("ttable", BOOK_TTABLE_LG_SIZE)?;
     TTable::configure(lg)?;
     let depth = args.opt_get_default("depth", 14)?;

@@ -1,13 +1,190 @@
 # Building an opening book during search
 
-Proposed experiment for Wood Pieces. Start with one D10
-search of the initial position. A depth of ten means ten
-moves by individual players. Use ordinary D10 as the
-baseline. The [odd-even trial][odd] suggests comparing
-ordinary D9 and D9 with a 37.5% chance of stopping one
-ply early. Keep all three graphs separate.
+The first pilot used D8. D10 is the proposed next scale.
+A depth of eight means eight moves by individual players.
 
-[odd]: ../testing/cycles/README.md#randomized-horizon
+## D8 pilot
+
+Run from the repository root with a fresh output directory.
+
+    cargo build --release --bin build-book
+    target/release/build-book --graph --depth 8 --rounds 96 pilot
+
+Omit `--rounds` for just the seed. Here a round means
+one decision anywhere in the book. First cover the start
+and the seven positions after White's first move.
+Then choose a frontier position by the path cost in
+[the scheduler trial](#d8-scheduler-trial).
+Stop before expanding a position at ply 16.
+
+At each decision run D8. Reuse exact D7 scores after
+each move. Run separate D7 searches for the rest, even
+when a bound already excludes a move. Check that the
+best score matches the D8 search before backing up
+the book. Reuse the existing TSV exporter. First moves
+now have initial scores too. The frontier depth is seven.
+The usual sensitivity tests have no D8 calibration yet.
+
+The raw search graph lives in memory for one run.
+There is no checkpoint or memory limit in this pilot.
+`seed.tsv` and `grown.tsv` count positions and edges
+by ply. Bound counts use the deepest observation.
+`expansions.tsv` traces the choices and search work.
+The log breaks root ties by move text. The exported
+book uses sensitivity to break ties.
+
+### Original discrepancy scheduler
+
+The seed matched the control at every iteration. D8
+took 72,419 search nodes and kept 14,972 positions.
+Median search time over nine pairs rose from 26.3 ms
+to 37.5 ms with recording. Only one first move had
+an exact score at the final horizon.
+
+At 96 decisions the graph held 9,359,130 positions
+and 12,276,170 edges. Of 1,057 alternatives, 176 had
+exact scores after the local D8 search. The 881 extra
+searches cost 73% of all search nodes. For 217 of those
+moves the bound already showed a loss above 5 cp.
+
+Every one of the 88 discretionary expansions cost zero.
+As long as a current best line reaches an eligible leaf,
+every move along that path costs zero. Changing the
+discrepancy penalty alone cannot bring in sidelines.
+
+### Coverage from the same searches
+
+The repeat run took 61 seconds and peaked at 4.77 GiB.
+It reproduced the book and expansion log byte for byte.
+The 1,009 book positions include 96 recommendations.
+
+The separate `choices.tsv` gives the deepest direct
+choice we could establish at each reachable position.
+Require a complete move list, an exact score and a move
+with that score. At the same horizon the child bounds
+must also prove that no rival does better. This test
+does no extra searching. It uses graph IDs local to
+this file. An absent target row ends the line.
+
+We replayed the same 58 IMCS and 60 self-play prefixes
+used for the preload experiment. The last two columns
+give mean consecutive plies with a recommendation,
+whether or not the recorded player chose that move.
+
+| Source | Decisions | IMCS | Self-play |
+|---|---:|---:|---:|
+| Pilot book | 96 | 2.45 | 2.57 |
+| Direct D7 or deeper | 1,003 | 3.69 | 3.80 |
+| Direct D6 or deeper | 2,429 | 4.17 | 4.23 |
+| Earlier D14 book | 184 | 3.45 | 3.40 |
+
+The earlier book had a different budget and evaluation.
+These figures measure coverage only. The trial below
+checks a sample of extra choices against D8.
+Prefer backed-up recommendations at book positions.
+
+## D8 scheduler trial
+
+The current pilot keeps the first eight decisions fixed.
+After that it minimizes the following cost.
+
+    sum of move losses + 8 × ply − 8 if the move changed
+
+Here loss means the difference in cp from the mover's best
+backed-up choice at each step. Use the cheapest actual path
+to a transposition. At the frontier, subtract eight once if
+the two most recent exact horizons (D6 and D7 here) have
+different best moves. A missing move earns no bonus.
+This affects expansion order only. Run the command above
+with `--rounds 109` to reproduce the tuned sample.
+
+### Predicting useful searches
+
+Take the D7 move and measure its loss against the best
+D8 move. Score both at D8. A switch between tied moves
+costs zero. Count a loss of at least 10 cp as a correction.
+D8 is a reference for this test. It can itself be wrong.
+
+We split 1,200 five-minute games into two groups of 600.
+We sampled distinct prefixes at plies 2–8 from the first
+group and collapsed transpositions. We also checked the
+earlier pilot positions, excluding overlaps. We used
+positions that completed all eight iterations.
+
+| Sample | Positions | D6–7 changed | Unchanged |
+|---|---:|---:|---:|
+| Game prefixes | 1,028 | 29.1% | 8.2% |
+| Other pilot positions | 854 | 33.3% | 6.8% |
+
+The percentages are correction rates. Score swings predicted
+further score swings better than they predicted corrections.
+On the game sample, splitting by the median D6–7 score
+swing gave rates of 15.7% and 15.3%. Captures, exchange
+gains, absolute evaluation and static score disagreement
+gave little reason to spend more on tactical positions.
+D7 node count predicted D8 work well (Spearman 0.93).
+This measures one search. Filling all alternatives accounts
+for most of the work of expanding a position.
+
+### Comparing schedules
+
+We screened 16 policies at about 40 million search nodes.
+Trials included a 20 cp charge for losses above 5 cp,
+charges of 4 to 12 cp per ply, bonuses for score swings
+and move changes, and weighting each path by the product
+of normalized move weights exp(−loss / temperature).
+For the latter we added the weights of transposing paths.
+Temperatures were 5, 10 and 20 cp.
+
+Five finalists completed the first expansion crossing
+90 million nodes (90.09–90.59 million). The table gives
+mean consecutive plies in the exported book, with separate
+columns for the 58 IMCS games, 600 reserved games and
+553 older games beginning d2–d3. Scheduled starts in the
+five-minute games heavily influence these results. Splitting
+by game still leaves many common opening positions.
+
+| Policy | IMCS | Reserved | Older | Jobs | Fixes |
+|---|---:|---:|---:|---:|---:|
+| Original discrepancy | 2.45 | 2.65 | 2.90 | 95 | 13 |
+| 8 per ply | 3.29 | 3.35 | 3.45 | 114 | 18 |
+| 8 per ply, 8 for change | 3.28 | 3.39 | 3.48 | 109 | 19 |
+| 4 per ply, 8 for change | 3.14 | 3.17 | 3.08 | 104 | 21 |
+| 8 and 8, plus cost | 3.34 | 3.46 | 3.42 | 119 | 19 |
+
+Jobs count expanded positions. Fixes count corrections
+after the first eight jobs, comparing the graph's earlier
+move with the direct D8 best before backup. They measure
+discoveries, not necessarily the final choice in the book.
+The cost variant added 8 × ln(legal moves / 10). Its small
+advantage varied by sample. We kept the simpler 8 and 8
+rule. Most of the gain came from charging for path length.
+The longest line shrank from 11 plies to 6.
+
+For the next D8 trial, aim for at least 20 well-distributed
+lines reaching 8–12 plies along good continuations. Favor
+broad coverage through the first four plies. Beyond that,
+track how many distinct lines reach each depth and where
+they diverge. Report transpositions so several move orders
+leading to one continuation are easy to spot.
+
+### Where to spend the next search
+
+With the tuned schedule the IMCS average rises to 4.34
+plies if we also use D7 choices, and 4.78 with D6.
+On the reserved games the corresponding figures are
+4.50 and 4.90. On distinct positions reached in those
+games, 29 of 227 extra D7 choices lost at least 10 cp
+against D8. For the extra D6 choices it was 30 of 134.
+These choices remain separate from the published book.
+
+Check disputed interior decisions too. After d2–d3,
+the book favors e5–e4 at +2 over b5–b4 at +11 for White.
+With a fresh D8 search from the parent, those moves score
++23 and +9. With D8 searches from each child, they score
++7 and +1. Both uniform comparisons favor b5–b4. This
+is a good case for spending some budget on rechecking
+close alternatives before publishing a mixed-depth choice.
 
 ## Two jobs for a book
 
@@ -66,7 +243,7 @@ exact mobility with SEE, deterministic ordering, a fresh
 with ordinary full-window alpha-beta at each iteration,
 with the previous best move first and the usual killers.
 Keep exact-depth table reuse and the move limit. Disable
-late move pruning, dithering, pondering and tablebases.
+late move pruning, pondering and tablebases.
 Use no frozen table or old evaluation results.
 
 Run a small D4 correctness test first. Then measure the
@@ -110,8 +287,7 @@ to the [table](ttable.md) would lose some of these.
 A search can generate every move and try only one.
 Track generated, tried and linked moves separately.
 At D1 a position with a direct score may still be on
-the graph frontier. If the horizon experiment stops
-early at nominal D1, mark that evaluation explicitly.
+the graph frontier.
 
 For example, suppose two siblings transpose later. The
 first path searches the shared position. The second path
@@ -318,7 +494,7 @@ equal total work.
   extraction and backup as separate timings.
 
 **Stop for review here.** Decide whether D10 is practical,
-what to retain in memory and whether to try D9 or D12.
+what to retain in memory and when to try D12.
 
 ### 2. Grow and recover a small book
 

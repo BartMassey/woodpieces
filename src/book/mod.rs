@@ -11,6 +11,7 @@
 mod checkpoint;
 mod confidence;
 mod conspiracy;
+pub(super) mod graph;
 mod parallel;
 mod report;
 

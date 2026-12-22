@@ -153,7 +153,7 @@ fn take_best<T>(moves: &mut Vec<T>, cmp: impl Fn(&T, &T) -> Ordering) -> Option<
 /// ply, most recent first. A move that refuted one line may
 /// also refute a sibling.
 #[derive(Default)]
-pub(super) struct Killers([Option<Killer>; 2]);
+pub(crate) struct Killers([Option<Killer>; 2]);
 
 impl Killers {
     fn remember(&mut self, board: &Board, m: &Move) {
@@ -279,6 +279,17 @@ pub enum NegamaxResult {
     NegamaxTimeout,
 }
 
+/// Observations from fixed-depth search. For a played move the
+/// board already shows the child, but depth still belongs to
+/// the parent. All scores are relative to the mover.
+pub enum SearchEvent<'a> {
+    Probe(Probe),
+    Generated(usize),
+    Played(&'a Move, Option<GameEnd>),
+    Improved(&'a Move),
+    Scored(PosnValue, Bound),
+}
+
 impl NegamaxPlayer {
     /// Create a new negamax player.
     pub fn new(search_depth: usize, ab: bool, color: Color, ttable: Option<Box<TTable>>) -> Self {
@@ -381,10 +392,24 @@ impl NegamaxPlayer {
         killers: &mut Vec<Killers>,
         previous: Option<&Move>,
     ) -> NegamaxResult {
+        self.observe_iteration(posn, depth, window, killers, previous, &mut |_, _, _| {})
+    }
+
+    /// The ordinary player supplies a no-op, compiled away.
+    /// Observers must discard incomplete iterations on timeout.
+    pub(crate) fn observe_iteration(
+        &mut self,
+        posn: &mut Posn,
+        depth: usize,
+        window: (PosnValue, PosnValue),
+        killers: &mut Vec<Killers>,
+        previous: Option<&Move>,
+        observe: &mut impl FnMut(&Posn, usize, SearchEvent),
+    ) -> NegamaxResult {
         self.root_searches += 1;
         killers.resize_with(depth.min(usize::from(MAX_PLIES)), Killers::default);
         let score = self.eval.material(&posn.board, posn.on_move);
-        self.search(posn, depth, window, score, (killers, previous))
+        self.search(posn, depth, window, score, (killers, previous), observe)
     }
 
     /// The search behind `negamax()`. `score` is the
@@ -397,6 +422,7 @@ impl NegamaxPlayer {
         (alpha, beta): (PosnValue, PosnValue),
         score: i32,
         (killers, previous): (&mut [Killers], Option<&Move>),
+        observe: &mut impl FnMut(&Posn, usize, SearchEvent),
     ) -> NegamaxResult {
         if unsafe { CHECK_INCREMENTAL_EVAL } {
             let full = self.eval.material(&posn.board, posn.on_move);
@@ -443,10 +469,16 @@ impl NegamaxPlayer {
         // or just narrow the window. Classify the result
         // below against the window we actually searched.
         let (alpha, beta) = match &self.ttable {
-            Some(table) if !top_level => match table.lookup(posn.hash, (alpha, beta), context) {
-                Probe::Cutoff(value) => return NegamaxValue(value),
-                Probe::Window(a, b) => (a, b),
-            },
+            Some(table) if !top_level => {
+                let probe = table.lookup(posn.hash, (alpha, beta), context);
+                if probe != Probe::Window(alpha, beta) {
+                    observe(posn, depth, SearchEvent::Probe(probe));
+                }
+                match probe {
+                    Probe::Cutoff(value) => return NegamaxValue(value),
+                    Probe::Window(a, b) => (a, b),
+                }
+            }
             _ => (alpha, beta),
         };
         // Check ab if required.
@@ -497,7 +529,9 @@ impl NegamaxPlayer {
         };
         // Generate the moves, losing if there aren't any.
         let mut moves = posn.movegen();
+        observe(posn, depth, SearchEvent::Generated(moves.len()));
         if moves.is_empty() {
+            observe(posn, depth, SearchEvent::Scored(Loss(0), Exact));
             if let Some(ref mut ttable) = self.ttable {
                 ttable.insert(posn.hash, Loss(0), Exact, context)
             };
@@ -547,6 +581,7 @@ impl NegamaxPlayer {
                 break;
             };
             let (result, undo) = posn.make_move(&m);
+            observe(posn, depth, SearchEvent::Played(&m, result));
             let v = match result {
                 None => {
                     let child_score = -(score + self.eval.move_delta(posn, &m, &undo));
@@ -554,7 +589,8 @@ impl NegamaxPlayer {
                     // the best move so far matters.
                     let floor = max(move_alpha, best_value);
                     let window = (move_beta.negate(), floor.negate());
-                    let v_opp = self.search(posn, depth - 1, window, child_score, (below, None));
+                    let v_opp =
+                        self.search(posn, depth - 1, window, child_score, (below, None), observe);
                     match v_opp {
                         NegamaxValue(v) => v.negate(),
                         NegamaxTimeout => {
@@ -569,6 +605,7 @@ impl NegamaxPlayer {
             posn.unmake_move(&m, &undo);
             if best_value == Loss(0) || v > best_value {
                 best_value = v;
+                observe(posn, depth, SearchEvent::Improved(&m));
                 let cutoff = self.ab && best_value >= move_beta;
                 if cutoff && quiet {
                     here.remember(&posn.board, &m);
@@ -586,14 +623,15 @@ impl NegamaxPlayer {
         // searched to an exact value was cut off below the
         // best value found, or below alpha, so a value
         // outside the window is a bound.
+        let bound = if best_value <= alpha {
+            Upper
+        } else if best_value >= beta {
+            Lower
+        } else {
+            Exact
+        };
+        observe(posn, depth, SearchEvent::Scored(best_value, bound));
         if let Some(ref mut ttable) = self.ttable {
-            let bound = if best_value <= alpha {
-                Upper
-            } else if best_value >= beta {
-                Lower
-            } else {
-                Exact
-            };
             ttable.insert(posn.hash, best_value, bound, context)
         };
         // Report.
