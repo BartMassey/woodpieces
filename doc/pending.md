@@ -34,11 +34,11 @@
 - [ ] Before competitive play, check whether Wood Pieces can
       think on the opponent's time (pondering). Keep it off
       for the current experiments.
-- [ ] Tune the probability of skipping the last search ply.
-      Sweep both sides of 50% across several fixed seeds.
-      Compare odd-even score swings, move choice, search cost
-      and playing strength at equal time. Check the saved
-      examples in `testing/cycles/` and held-out positions.
+- [x] Tune the probability of skipping the last search ply.
+      See the [randomized horizon results][dither] on
+      held-out positions, opening lines and paired games.
+
+[dither]: ../testing/cycles/README.md#randomized-horizon
 
 ## Opening books before a weekend run
 
@@ -58,9 +58,10 @@
       1.5 GiB. With 24 GiB it saved 27% and 28%. Savings
       fell to 2% by ply seven. These runs used estimated
       mobility before the switch to exact counts.
-- [ ] Record a graph during search. Start with a single
-      D10 search. Keep positive-depth positions, edges,
-      and bounds even when table entries are replaced.
+- [ ] [Record a graph during search](opening-graph.md).
+      Start with a single D10 search. Keep positive-depth
+      positions, edges and bounds even when the table
+      replaces entries.
       Measure memory, overhead and completeness before
       scheduling further searches.
 - [ ] Try both expanding the frontier and deepening interior
