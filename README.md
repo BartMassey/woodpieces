@@ -136,7 +136,8 @@ static exchange evaluation is enabled, the same pass
 counts the mover's options and finds tactical moves.
 Remove the obsolete `exact` key from older weights files.
 
-The optional weights under `[position]` default to zero.
+The optional weights under `[position]` default to zero
+except for `tempo`.
 
 * `center` adds a flat bonus in pawns for each non-king
   piece on b3, c3, d3, b4, c4 or d4. The engine updates
@@ -151,6 +152,8 @@ The optional weights under `[position]` default to zero.
   capture or promotion, then follows recaptures on that
   square with the least valuable attacker first. Either
   side can decline a losing trade.
+* `tempo` gives the side to move 0.07 pawns by default at
+  a search leaf. It leaves proven results unchanged.
 
 The files `evals/center.toml`, `evals/hanging.toml` and
 `evals/center-hanging.toml` add the first two bonuses separately

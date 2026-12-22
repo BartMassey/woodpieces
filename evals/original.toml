@@ -16,3 +16,7 @@ advanced = 0.0
 # opponent's, at the leaves of the search (default 0.1).
 [mobility]
 moves = 0.0
+
+# Bonus for having the move (default 0.07).
+[position]
+tempo = 0.0

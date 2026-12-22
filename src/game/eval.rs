@@ -186,6 +186,10 @@ impl Weight {
 /// # opponent's, at the leaves of the search (default 0.1).
 /// [mobility]
 /// moves = 0.0
+///
+/// # Bonus for having the move (default 0.07).
+/// [position]
+/// tempo = 0.0
 /// ```
 ///
 /// Optional `[opening]` weights `pawn` and `moves` apply with
@@ -227,6 +231,8 @@ pub struct Eval {
     hanging: Weight,
     /// Fraction of the best exchange gain for the mover.
     see: Weight,
+    /// Bonus for having the move at a search leaf.
+    tempo: Centipawns,
     /// Value of each legal move of the side on move beyond
     /// its opponent's.
     mobility: Centipawns,
@@ -293,6 +299,7 @@ struct PositionValues {
     center: f64,
     hanging: f64,
     see: f64,
+    tempo: Option<f64>,
 }
 
 /// The search settings in an evaluation weights file.
@@ -398,6 +405,11 @@ impl FromStr for Eval {
             center: centipawns(position.center)?,
             hanging: Weight::new(position.hanging)?,
             see: Weight::new(position.see)?,
+            tempo: position
+                .tempo
+                .map(centipawns)
+                .transpose()?
+                .unwrap_or(Eval::DEFAULT.tempo),
             mobility: centipawns(mobility.moves)?,
             opening: match opening {
                 Some(weights) => Some(Opening {
@@ -423,6 +435,7 @@ impl Eval {
         center: 0,
         hanging: Weight(0),
         see: Weight(0),
+        tempo: 0,
         mobility: 0,
         opening: None,
         deterministic: false,
@@ -436,6 +449,7 @@ impl Eval {
     pub const DEFAULT: Eval = Eval {
         advanced_pawn: 100,
         mobility: 10,
+        tempo: 7,
         ..Eval::ORIGINAL
     };
 
@@ -643,6 +657,10 @@ impl Eval {
                 .fold(0, i32::max);
             value += self.hanging.apply(best);
         }
+        // Credit the mover once at the horizon. From the root
+        // this raises even-depth scores and lowers odd-depth
+        // scores, reducing the swing between iterations.
+        value += i32::from(self.tempo);
         // Keep even extreme custom evaluations negatable.
         // Only the final score is limited, never a move delta.
         let limit = i32::from(Centipawns::MAX);
@@ -890,6 +908,21 @@ fn rounding_and_score_limits() {
 }
 
 #[test]
+fn tempo_favors_either_mover() {
+    let board = Board::initial();
+    let book: Eval = include_str!("../../evals/book.toml").parse().unwrap();
+    for side in [White, Black] {
+        let posn = Posn::new(side, 1, &board);
+        for eval in [Eval::DEFAULT, book] {
+            assert_eq!(
+                eval.evaluate(&posn, eval.material(&board, side)),
+                Playing(7)
+            );
+        }
+    }
+}
+
+#[test]
 fn center_occupation() {
     let eval: Eval = include_str!("../../evals/center.toml").parse().unwrap();
     let mut posn: Posn = "1 W\n.....\n.....\n..kp.\n.K...\n...P.\n.....\n"
@@ -907,6 +940,7 @@ fn center_occupation() {
 fn best_hanging_capture() {
     let mut eval: Eval = include_str!("../../evals/hanging.toml").parse().unwrap();
     eval.mobility = 0;
+    eval.tempo = 0;
     // The c3 pawn attacks both b4 and d4. The rook also
     // attacks d4. Score just the more valuable victim, once.
     let board: Board = "....k\n.....\n.p.n.\n..P..\n...R.\nK....\n"
@@ -928,6 +962,7 @@ fn hanging_requires_attack_and_no_defense() {
         .parse()
         .unwrap();
     eval.mobility = 0;
+    eval.tempo = 0;
     let bonus = |rows: &str| {
         let board: Board = rows.parse().unwrap();
         eval.evaluate(&Posn::new(White, 1, &board), 0)
@@ -972,6 +1007,7 @@ fn only_the_mover_gets_the_best_exchange() {
     baseline.see = Weight(1000);
     assert_eq!(eval, baseline);
     eval.mobility = 0;
+    eval.tempo = 0;
 
     // White can take either a pawn or a knight. Black can
     // take the white pawn. Only count the mover's best gain.
@@ -1022,11 +1058,13 @@ fn mobility_matches_move_generation_with_and_without_see() {
 fn exchange_leaf_results() {
     let mut eval = Eval::ORIGINAL;
     eval.see = Weight(1000);
+    eval.tempo = 7;
     let score = |text: &str| eval.evaluate(&text.parse().unwrap(), 0);
-    // A quiet promotion gains the difference in piece values.
+    // A quiet promotion gains the difference in piece values
+    // plus tempo. The terminal results below get no bonus.
     assert_eq!(
         score("1 W\nk....\n....P\n.....\n.....\n.....\nK....\n"),
-        Playing(500)
+        Playing(507)
     );
     // No legal move, as distinct from no profitable capture.
     assert_eq!(
